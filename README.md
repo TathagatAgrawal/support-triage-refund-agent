@@ -43,6 +43,18 @@ uv run triage --db demo.db serve --date 2026-12-01     # http://127.0.0.1:8000/d
 
 Customer-portal routes (orders with item IDs and return-by dates, help-form tickets for a selected order with optional text, answering questions) and reviewer-console routes (approval queue, full ticket detail, review submission, audit). The API is designed to back a simple task-oriented UI (spec §13.3).
 
+## Web UI
+
+A customer portal and a reviewer console over the API (spec §13.3), in `ui/` (Vite + React + Meta's Astryx components). Run the API first, then:
+
+```bash
+cd ui
+npm install
+npm run dev          # http://localhost:5173 (proxies /api to http://127.0.0.1:8000)
+```
+
+Set `TRIAGE_API_URL` to proxy to a different API address. See [ui/README.md](ui/README.md).
+
 ## Evals
 
 ```bash

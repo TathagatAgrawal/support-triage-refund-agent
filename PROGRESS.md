@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M8: API done; UI in progress (spec §13.3); first eval run pending (user-initiated) |
-| **Overall** | M1–M6 done, M7 harness built, M8 API built, UI started; 266 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M8: API and UI built; first eval run pending (user-initiated) |
+| **Overall** | M1–M6 done, M7 harness built, M8 API and web UI built; 266 unit tests green; CI on GitHub Actions (Python + UI jobs) |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -20,7 +20,7 @@ The very next concrete steps, in order. Keep this list short (3–5 items) and a
 
 1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
 2. **User:** run the evals (spends quota): `uv run triage-eval --dry-run`, then `uv run triage-eval -p groq --limit 5`, then the full set per profile. Reports land in `evals/reports/`. Review failures (model vs labeling), tune prompts, re-run (cache makes unchanged cases free).
-3. UI (spec §13.3): customer portal (orders with return-by dates, help form pre-filled with the order, request timeline + question) and reviewer console (queue, decision view, audit) over the existing API. Decide the stack first (e.g. a small React/Vite app or server-rendered templates).
+3. UI polish (optional): a general "Contact support" form for questions without an order; code-split the bundle (Vite warns at 500 kB); UI tests if the UI grows.
 4. README demo transcript + eval results; pin model versions before recording final numbers.
 5. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
@@ -152,7 +152,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] Help-form preferences: `POST /tickets` accepts `item_ids`, `problem`, `preferred_outcome` (validated; items must be on `order_id`); stored as `TicketState.preferences`; passed to the policy agent as a `<customer_preferences>` block (both tool modes); echoed in customer and reviewer views; CLI `submit --order --item --problem --prefer`; `tests/test_preferences.py`
 - [x] Form-only tickets: text optional when an order and a specific problem are picked (`form_stands_alone`); the router node routes from the form in code (no LLM call, audited `from_form`); the policy prompt gets a `(no message; see customer_preferences)` placeholder; API 422 when neither text nor a complete form; CLI `submit` message optional; 4 `form_only` eval cases (P01–P04); `tests/test_form_only_tickets.py`
 - [ ] README: demo transcript and eval results (after the first eval run)
-- [ ] UI (planned in spec §13.3; not started)
+- [x] UI (`ui/`, spec §13.3): Vite + React 19 + TypeScript with Astryx (neutral theme, pre-built CSS); customer portal (orders with return-by dates, help form with optional text, requests, request detail with order question and progress) and reviewer console (queue, decision with editable amount / override, audit trail, all tickets); light/dark/system modes; responsive; `/api` proxied to `triage serve`; CI job runs oxlint + tsc + build. Verified in Chrome end to end against the live API (form-only ticket → review → approve $120; text ticket → order question → auto-refund)
 
 ## Decision Log
 
@@ -208,6 +208,7 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Help-form preferences (items, problem, preferred outcome) are inputs the policy agent *considers*, never constraints; policy and guardrails still decide | User decision; keeps the safety model intact while letting the UI capture structured intent |
 | 2026-12-06 | Risk is used only in code: risk signals and customer risk data removed from the policy agent's prompt and tools (`get_customer` tool dropped); `priority` removed entirely | User decision: the proposal must not depend on risk; risk only gates approval in the guardrails |
 | 2026-12-06 | Ticket text is optional when the form names an order and a specific problem; such tickets skip the Intake Router (routed in code as `refund_request` for the selected order) | User decision: the UI's text box is optional; without text there is nothing for the router to classify or risk-check, and the form already gives intent and order |
+| 2026-12-06 | UI stack: Vite + React + TypeScript with Meta's Astryx (pre-built CSS, no StyleX compiler), hash routing, dev proxy to the API; no UI business logic | User asked to explore Astryx; the pre-built dist avoids a compiler plugin; the API already exposes everything the screens need |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
@@ -224,6 +225,11 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — Web UI
+
+- Built `ui/` per the mockups: customer portal and reviewer console on Astryx. Checked every screen in Chrome (light, dark, 500 px wide) against `triage serve` with live LLM calls: TKT-0001 (form only, router skipped) went to review and was approved at $120; TKT-0002 (text, no order) asked for the order, the customer picked ORD-1043, and it auto-refunded $19.99. No console errors.
+- Removed accidentally tracked `demo.db-shm` / `demo.db-wal` and ignored SQLite side files.
 
 ### 2026-12-06 — Form-only tickets
 

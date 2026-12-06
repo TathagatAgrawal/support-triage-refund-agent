@@ -705,22 +705,23 @@ FastAPI over the same `TriageService` (`src/triage/api/`), started with `uv run 
 
 Errors: `404` unknown or not-yours, `409` not valid in the ticket's current state (e.g. amount above the refundable total, answering a ticket that isn't waiting), `422` malformed body, `503` no LLM configured (browsing still works). CORS origins come from `TRIAGE_CORS_ORIGINS`. Requests are serialized with a lock (one SQLite connection per service), which is fine for a demo.
 
-### 13.3 UI (planned, not built)
+### 13.3 UI
 
-A simple, task-oriented web UI on top of the API — **not a chatbot**. Customers act on their orders through forms; reviewers work a queue. Planned screens:
+A simple, task-oriented web UI on top of the API (`ui/`: Vite + React 19 + TypeScript, built with Meta's Astryx components and its neutral theme) — **not a chatbot**. Customers act on their orders through forms; reviewers work a queue. A top-bar switch moves between the two portals; the customer portal has an "acting as" customer picker; light, dark, and system color modes are supported; layouts collapse to one column on narrow screens. Routes are hash-based (`#/orders`, `#/help/<order>`, `#/requests/<ticket>`, `#/review`, `#/review/all`, `#/review/<ticket>`), and the dev server proxies `/api` to `triage serve`.
 
-**Customer portal** (pick a customer to act as)
+**Customer portal**
 
-1. **Your orders:** cards per order with order ID, status, dates, and items; each item shows "Return by Dec 20" or "Return window closed" / "Not returnable", so customers know their options before asking.
-2. **Get help with an order:** from an order card, a short form (what's wrong, optional item) pre-filled with the order, so nobody has to type an order ID. A general "Contact support" form exists for questions without an order.
-3. **Your requests:** list of tickets with status chips (Waiting for you / In review / Resolved).
-4. **Request detail:** a timeline (Received → In review → Refund issued → Resolved); if the ticket needs the customer, a single highlighted question with an order picker (or a text box) to answer it; the outcome in plain words (e.g. "Refund of $75.00 issued").
+1. **Your orders:** a card per order with order ID, delivery and refund badges, and items; each item shows "Return by Dec 20 · 19 days left", "Return window closed", or "Not returnable", so customers know their options before asking. A banner surfaces any request that needs the customer's answer. Each order has "Get help" (and "View request" if a ticket exists).
+2. **Get help with an order:** a form pre-filled with the order: which items (checkboxes), what's wrong (four choices), an optional "Tell us more" text box (required for "Something else"), and the preferred outcome (Refund / Replacement / Not sure). A side panel shows the order summary and what happens next. Submitting runs the ticket and opens it.
+3. **Your requests:** tickets newest first with status chips (Needs your answer / In review / Resolved) and the outcome. Form-only tickets are titled from the form (e.g. "Damaged or not working: Wireless Headphones").
+4. **Request detail:** the outcome in plain words (e.g. "Refund of $120.00 issued"); if the ticket needs the customer, a highlighted question with an order picker (or an order-ID box) to answer it; what the customer sent; and a progress stepper built from the timeline. It refreshes itself while a reviewer has the ticket.
 
 **Reviewer console**
 
-1. **Queue:** pending approvals with customer, order, proposed action and amount, and rule chips (e.g. `G-THRESHOLD`, `G-RISK-SIGNAL`).
-2. **Decision view:** ticket text and replies, order and items with return-by dates, customer risk (high-risk flag, recent refunds), the agent's proposal and rationale, triggered rules explained in plain words; actions: Approve, Approve with amount (bounded by `max_refund`), Reject with an override; validation errors shown inline.
-3. **Audit:** expandable timeline of nodes and LLM calls for transparency.
+1. **Queue:** counts (needs review, waiting on customer, resolved) and a table of pending approvals: ticket, customer, proposed action and amount, rule chips in plain words, and waiting time; a legend explains the rules seen.
+2. **Decision view:** the customer's request (text, replies, form choices, intake risk signals), why it needs review (each triggered rule explained), the agent's proposal and rationale, customer risk context, and the order with return-by dates; actions: Approve with an editable amount (bounded by `max_refund`), or Reject with an override (default: the agent's fallback); a rejected answer is shown inline. Resolved tickets show the outcome (refund ID, approver) instead.
+3. **Audit trail:** an expandable list of nodes with one readable line each and the model, tokens, and latency of every LLM call.
+4. **All tickets:** every ticket with status and outcome, filterable.
 
 Everything these screens need is already exposed by the API above; the UI adds no business logic.
 

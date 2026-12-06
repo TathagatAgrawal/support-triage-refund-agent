@@ -1,0 +1,5 @@
+/* The page wash continues below short pages (AppShell grows with its content). */
+html,
+body {
+  background: var(--color-background-body);
+}

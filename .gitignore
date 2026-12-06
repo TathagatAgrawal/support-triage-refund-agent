@@ -16,6 +16,8 @@ wheels/
 
 # Local SQLite databases (checkpoints, mock data, ledger)
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 
