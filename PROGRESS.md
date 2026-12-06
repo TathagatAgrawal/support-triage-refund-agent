@@ -227,6 +227,11 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
 
+### 2026-12-06 — README screenshots and examples
+
+- Added a "Screenshots and examples" section to the README: 10 screenshots in `docs/screenshots/` and four walkthroughs (auto-refund, prompt injection flagged, customer damage declined, order question then review), each with its audit trail from the database. Ran on a fresh `readme-demo.db` (gitignored) with live Groq calls.
+- `triage audit --brief` omits the order/customer/policy snapshots; audit JSON is no longer hard-wrapped and keeps non-ASCII characters.
+
 ### 2026-12-06 — Customer-caused damage
 
 - Fixed the TKT-0005 class of bug (torn scarf auto-refunded as a change of mind): `COND-01` clause, `customer_damage` reason code, cause-first prompt, `G-REASON` and `G-FORM-MISMATCH` guardrails, 4 eval cases (J01–J04), UI labels. 278 unit tests green. One live re-run of the TKT-0005 ticket on a fresh DB (Groq): now `ineligible`, `customer_damage`, cites COND-01, resolved as explain_policy. Existing demo databases keep the old seed clauses; start a fresh DB to get `COND-01`.

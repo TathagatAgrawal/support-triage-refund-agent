@@ -94,3 +94,16 @@ def test_errors_exit_nonzero(scripted_cli):
 def test_pending_when_empty(scripted_cli):
     """With no paused tickets, `pending` says so."""
     assert "No paused tickets" in scripted_cli("pending").output
+
+
+def test_brief_audit_omits_fact_snapshots(scripted_cli):
+    """`audit --brief` keeps every event and LLM call but drops the large fact snapshots."""
+    scripted_cli("submit", "Headphones broken, refund please", "--date", "2026-12-01")
+    scripted_cli("reply", "TKT-0001", "It's ORD-1042")
+    full = scripted_cli("audit", "TKT-0001").output
+    brief = scripted_cli("audit", "TKT-0001", "--brief").output
+    assert '"clauses"' in full and '"clauses"' not in brief
+    assert "<snapshot omitted>" in brief and len(brief) < len(full)
+    for node in ("router", "order_check", "ask_customer", "order_policy", "guardrail", "approval"):
+        assert node in brief
+    assert brief.count("llm: ") == full.count("llm: ")

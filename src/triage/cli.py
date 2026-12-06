@@ -293,8 +293,18 @@ def serve(
     uvicorn.run("triage.api.app:create_app", factory=True, host=host, port=port, reload=reload)
 
 
+# Fact snapshots copied into the order_policy event: large, and the same for every ticket on an
+# order. `audit --brief` leaves them out.
+_SNAPSHOT_KEYS = ("order", "customer", "policy")
+
+
 @app.command(name="audit")
-def audit_cmd(ticket_id: Annotated[str, typer.Argument(help="Ticket ID.")]) -> None:
+def audit_cmd(
+    ticket_id: Annotated[str, typer.Argument(help="Ticket ID.")],
+    brief: Annotated[
+        bool, typer.Option("--brief", help="Leave out the order/customer/policy snapshots.")
+    ] = False,
+) -> None:
     """Print the ticket's node-by-node audit log, including LLM calls."""
     try:
         events = _service(need_llm=False).audit(ticket_id)
@@ -302,9 +312,19 @@ def audit_cmd(ticket_id: Annotated[str, typer.Argument(help="Ticket ID.")]) -> N
         _fail(str(exc))
     for event in events:
         payload = dict(event.payload)
+        if brief:
+            for key in _SNAPSHOT_KEYS:
+                if key in payload:
+                    payload[key] = "<snapshot omitted>"
+            if payload.get("tool_calls") == []:
+                del payload["tool_calls"]
         calls = payload.pop("llm_calls", [])
         console.print(f"[bold]{event.at:%H:%M:%S}[/] [cyan]{event.node}[/]")
-        console.print(json.dumps(payload, indent=2, default=str), highlight=False)
+        console.print(
+            json.dumps(payload, indent=2, default=str, ensure_ascii=False),
+            highlight=False,
+            soft_wrap=True,
+        )
         for call in calls:
             console.print(
                 f"  llm: {call['role']} {call['model']} in={call['input_tokens']} "
