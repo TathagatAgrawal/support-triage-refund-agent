@@ -151,7 +151,7 @@ Newest first. One short entry per working session: what was done, what's left mi
 ### 2026-12-06 — M1 skeleton + CI
 
 - Implemented M1 (see checklist). Graph runs end to end with `ScriptedLLMClient`; 24 tests pass locally.
-- Added GitHub Actions CI (`actions/checkout@v7`, `astral-sh/setup-uv@v10`).
+- Added GitHub Actions CI (`actions/checkout@v7`, `astral-sh/setup-uv@v10.4.0`; setup-uv publishes no floating major tag, so pin exact versions).
 - Gotcha: `ruff format` also formats Python code blocks inside Markdown; `*.md` is excluded in `pyproject.toml` to protect the spec.
 - Stubs intentionally left for later milestones are listed in the M1 checklist; each stub's module docstring says which milestone completes it.
 
