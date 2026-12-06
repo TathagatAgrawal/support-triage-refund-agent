@@ -33,5 +33,8 @@ jobs:
       - name: Format (ruff format --check)
         run: uv run ruff format --check --diff .
 
-      - name: Tests (pytest)
-        run: uv run pytest
+      # Live LLM tests (marker `live`) call real providers and spend quota: never run them here.
+      # They are also skipped by tests/live/conftest.py whenever CI is set, and no API keys exist
+      # in this workflow.
+      - name: Tests (pytest, excluding live LLM tests)
+        run: uv run pytest -m "not live"

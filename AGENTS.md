@@ -10,7 +10,7 @@
 
 - Use `uv` for everything: `uv sync`, `uv add <pkg>` / `uv add --dev <pkg>`, `uv run <cmd>`. Do not use `pip` or create virtual environments manually.
 - Tests: `uv run pytest`. Lint/format: `uv run ruff check .` and `uv run ruff format .`.
-- Live LLM tests: `uv run pytest -m live` calls real Gemini/Groq and spends the user's free quota (needs keys in `.env`). They are excluded from the default run and from CI; run them only when verifying provider behavior.
+- Live LLM tests: `uv run pytest -m live` calls real Gemini/Groq and spends the user's free quota (needs keys in `.env`). They are excluded from the default run, CI runs `pytest -m "not live"`, and `tests/live/conftest.py` skips them whenever `CI` is set. Run them only when the user asks or when verifying provider behavior.
 - The package lives in `src/triage/`; the CLI entry point is `triage` (`uv run triage`).
 
 ## Conventions

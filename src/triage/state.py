@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from triage.llm.recording import LLMCallRecord
+
+_ORDER_ID = re.compile(r"ORD\W*(\d+)", re.IGNORECASE)
 
 # --------------------------------------------------------------------------- enums
 
@@ -181,6 +186,15 @@ class RouterResult(BaseModel):
     risk_signals: list[RiskSignal] = Field(default_factory=list)
     order_id: str | None = None
 
+    @field_validator("order_id")
+    @classmethod
+    def _normalize_order_id(cls, value: str | None) -> str | None:
+        """Normalize variants like "#ord 1042" or "ORD1042" to "ORD-1042"; blank → None."""
+        if value is None or not value.strip():
+            return None
+        match = _ORDER_ID.search(value)
+        return f"ORD-{match.group(1)}" if match else value.strip()
+
 
 class PolicyProposal(BaseModel):
     """Eligibility decision and proposed resolution from the Order & Policy Agent (spec §5.2)."""
@@ -220,6 +234,14 @@ class GuardrailDecision(BaseModel):
 
     outcome: GuardrailOutcome
     triggered_rules: list[str] = Field(default_factory=list)
+
+
+class ToolCallRecord(BaseModel):
+    """A tool call the Order & Policy Agent made in agentic mode, and whether it succeeded."""
+
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    ok: bool
 
 
 class Review(BaseModel):
@@ -294,4 +316,9 @@ class TicketState(BaseModel):
     review: Review | None = None
     refund_record: RefundRecord | None = None
     final_decision: FinalDecision | None = None
+    customer_replies: list[str] = Field(
+        default_factory=list, description="Customer answers to order-ID requests (M5)"
+    )
+    tool_calls: list[ToolCallRecord] = Field(default_factory=list)
+    llm_trace: list[LLMCallRecord] = Field(default_factory=list)
     status: TicketStatus = TicketStatus.RECEIVED

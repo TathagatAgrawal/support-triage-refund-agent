@@ -61,6 +61,7 @@ def _message_to_wire(message: Message) -> dict[str, Any]:
         wire["content"] = message.content or None
         wire["tool_calls"] = [
             {
+                **call.provider_extra,
                 "id": call.id,
                 "type": "function",
                 "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
@@ -89,7 +90,13 @@ def _parse_tool_call(raw: dict[str, Any]) -> ToolCall:
         raise LLMOutputError(
             f"Tool call {function.get('name')!r} has invalid JSON arguments"
         ) from exc
-    return ToolCall(id=raw.get("id", ""), name=function.get("name", ""), arguments=parsed or {})
+    extra = {k: v for k, v in raw.items() if k not in ("id", "type", "function", "index")}
+    return ToolCall(
+        id=raw.get("id", ""),
+        name=function.get("name", ""),
+        arguments=parsed or {},
+        provider_extra=extra,
+    )
 
 
 def _retry_after(response: httpx.Response) -> float | None:

@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M3 — Agents (next) |
-| **Overall** | M1 and M2 done and verified live on Gemini and Groq; 85 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M4 — Guardrails + finalizer (next) |
+| **Overall** | M1–M3 done; agentic tool calling verified live on Gemini and Groq; 108 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -19,8 +19,8 @@
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
 1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
-2. Start M3: `agentic` tool mode for the Order & Policy agent using native tool calling (confirmed working on Gemini and Groq; switch the `gemini-dev`, `gemini`, and `groq` policy roles from `prefetch` to `agentic` once implemented; keep `prefetch` for models without tool support), an intake prompt that also extracts order IDs from customer replies, and audit logging of every LLM call using `generate_structured_result` (attempts, usage, latency).
-3. Then M4: full guardrails incl. `G-AUTO-REFUND` / `G-RISK-SIGNAL` from `config/workflow.yaml`, and route `auto_ok` refunds to the Refund Executor in `graph.py`.
+2. M4: `config/workflow.yaml` + loader; full guardrail rules incl. `G-AUTO-REFUND` / `G-RISK-SIGNAL` / `G-THRESHOLD` (remove `G-ANY-REFUND`); route `auto_ok` refunds to the Refund Executor in `graph.py`; `tests/test_guardrails.py`, `tests/test_finalizer.py`.
+3. M5: order check + ask-customer pause (the router already reads `customer_replies`), approval `interrupt()` with amount edit, SQLite checkpointer, CLI.
 4. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
@@ -79,11 +79,14 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 
 ### M3 — Agents
 
-- [ ] `agents/router.py` (Intake Router): prompt + `RouterResult`; flags `INJECTION_ATTEMPT`; can extract an order ID from a customer's reply to an order-ID request — §5, §5.1
-- [ ] `agents/order_policy.py`: `agentic` mode (bounded tool loop, max steps from config) — §6.4
-- [ ] `agents/order_policy.py`: `prefetch` mode (orchestrator fetches data, model only reasons) — §6.4
-- [ ] Both modes emit `PolicyProposal` incl. `fallback_action` and `reason_code` — §5.2
-- [ ] Log every LLM call to the audit log (role, model, prompt hash, tokens, latency, retries, validation outcome) — §6.6; use `generate_structured_result`
+- [x] `agents/router.py` (Intake Router): detailed prompt (intent/priority/risk definitions, injection handling); reads `customer_replies` as tagged untrusted text; `RouterResult.order_id` normalized (`#ord 1042` → `ORD-1042`) — §5, §5.1
+- [x] `agents/order_policy.py`: `agentic` mode — native tool-calling loop (≤ `max_tool_steps` turns, config per role), then a separate structured proposal call over the tool results; `ToolExecutor` scoped to the ticket's customer; tool errors returned to the model — §6.4
+- [x] `agents/order_policy.py`: `prefetch` mode kept (`assess_prefetch`) — §6.4
+- [x] Both modes emit `PolicyProposal` via `generate_structured_result` (attempt counts) — §5.2
+- [x] `llm/recording.py`: `RecordingClient` traces every call (`LLMCallRecord`) into `TicketState.llm_trace`; `audit.py`: every graph node writes an `audit_events` row (outputs, outcome/attempts/error, LLM calls, tool calls) — §6.6
+- [x] Adapter echoes opaque tool-call fields (`ToolCall.provider_extra`), required for Gemini thought signatures
+- [x] `gemini-dev`, `gemini`, `groq` profiles switched to `tool_mode: agentic`; live full-graph run passes on Gemini and Groq (6 calls per ticket)
+- [x] Tests: `test_agentic_policy.py`, `test_audit_and_trace.py`, `test_router_intake.py`
 
 ### M4 — Guardrails + finalizer
 
@@ -151,12 +154,16 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | **Own thin OpenAI-compatible adapter** on `httpx`; no multi-provider library | User decision; Gemini/Groq/OpenRouter/Ollama all speak this API; fewer dependencies; more educational |
 | 2026-12-06 | Adapter makes exactly one HTTP request per call; all retries live in `RateLimitedClient`, so every attempt (incl. 429s) is counted against the quota | Accurate quota accounting |
 | 2026-12-06 | Structured-output retries feed the invalid output + validation error back to the model (default 2 retries, `structured_output.max_retries`) | Spec §6.3 |
-| 2026-12-06 | Live provider tests are opt-in (`pytest -m live`), excluded by default via `addopts`, skipped when keys are missing; CI never calls real models | Protect free quotas; keep CI hermetic |
+| 2026-12-06 | Live provider tests are opt-in (`pytest -m live`): excluded by default via `addopts`; CI runs `pytest -m "not live"` explicitly; `tests/live/conftest.py` skips them whenever `CI` is set; skipped when keys are missing. They run only when explicitly requested locally | Protect free quotas; keep CI hermetic |
 | 2026-12-06 | **Auto-refund limit:** refunds ≤ `auto_refund_limit` (config, default $50) auto-complete for low-risk customers (no high-risk flag, below repeat-refund limit, no `injection_attempt` / `chargeback_threat` / `legal_threat` signal) and eligible; everything else needs approval. New rules `G-AUTO-REFUND`, `G-RISK-SIGNAL`; `G-ANY-REFUND` removed (spec §8) | User decision |
 | 2026-12-06 | **Reviewers can edit the refund amount** on approve (`approved_amount`, must be > 0 and ≤ order total); `FinalDecision.review.amount_edited` records it (spec §9.2) | User decision |
 | 2026-12-06 | **Intake asks for the order ID** when it is missing, not found, or not the customer's: `awaiting_customer` pause, up to `max_order_id_requests` (default 2), then escalate (spec §3) | User decision; replaces "escalate on missing order ID" |
 | 2026-12-06 | **No approval timeouts**: paused tickets wait indefinitely | Personal educational project, not production |
 | 2026-12-06 | Guardrail and intake thresholds live in `config/workflow.yaml` (renamed from the planned `config/guardrails.yaml`) | One config for non-LLM workflow settings |
+| 2026-12-06 | Agentic mode = tool loop, then a separate structured proposal call over the tool results (never `tools` + `response_format` in one request) | Providers support that combination unevenly; same proposal step as prefetch mode |
+| 2026-12-06 | Agent tools are least-privilege: `get_customer` has no ID parameter; `get_order` hides other customers' orders (same error as "not found") | The model can't read data outside the ticket's customer |
+| 2026-12-06 | Guardrail snapshots (order/customer/policy) are always prefetched by code, even in agentic mode | Safety checks must not depend on the model's tool choices |
+| 2026-12-06 | `ToolCall.provider_extra` keeps unknown wire fields and echoes them back | Gemini requires its `thought_signature` on the next turn; stays provider-agnostic |
 
 ## Open Questions
 
@@ -172,6 +179,13 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — M3 agents
+
+- Implemented M3 (see checklist). 108 unit tests green.
+- Live agentic runs: Groq passed first time. Gemini failed with HTTP 400 "Function call is missing a thought_signature": Gemini attaches `extra_content.google.thought_signature` to each function call and requires it back. Fixed generically via `ToolCall.provider_extra`; Gemini then passed. Both called `get_order` → `get_customer` → `get_return_policy(electronics)` and proposed a 149.99 refund; 6 calls per ticket, about 4 s.
+- Quota today: Gemini 15 requests (incl. the failed run), Groq 10.
+- A provider 400 still propagates out of the graph (crashes the run), which is intended: it signals a bug or config problem, not a model-output problem.
 
 ### 2026-12-06 — First live provider check
 

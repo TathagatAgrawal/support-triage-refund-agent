@@ -1,22 +1,25 @@
 """LangGraph wiring of the triage workflow (spec §3, §7).
 
-M1 version: every node from spec §5 is wired; the approval node is a stub that consumes a review
-already present in the state, or otherwise ends the run with status `awaiting_approval`.
-M5 replaces it with a real `interrupt()` and a durable SQLite checkpointer.
+Every node writes an audit event (spec §4.2) and every LLM call is recorded in
+`TicketState.llm_trace` (spec §6.6). The approval node is still the M1 stub: it consumes a review
+already present in the state, or otherwise ends the run with status `awaiting_approval`. M5
+replaces it with a real `interrupt()` and a durable SQLite checkpointer.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from triage import finalizer, guardrails, refunds
+from triage import audit, finalizer, guardrails, refunds
 from triage.agents import order_policy, router
 from triage.llm import GenerationParams, LLMClient, LLMOutputError
+from triage.llm.recording import RecordingClient
 from triage.llm.registry import build_role_clients
 from triage.llm.structured import DEFAULT_MAX_RETRIES
 from triage.state import (
@@ -29,6 +32,7 @@ from triage.state import (
 )
 
 Update = dict[str, Any]
+NodeFn = Callable[[TicketState], tuple[Update, dict[str, Any]]]
 
 
 @dataclass
@@ -41,6 +45,10 @@ class Deps:
     router_params: GenerationParams | None = None
     policy_params: GenerationParams | None = None
     max_output_retries: int = DEFAULT_MAX_RETRIES
+    policy_tool_mode: Literal["agentic", "prefetch"] = "prefetch"
+    max_tool_steps: int = order_policy.DEFAULT_MAX_TOOL_STEPS
+    router_model: str = "unlabeled"
+    policy_model: str = "unlabeled"
 
     @classmethod
     def from_profile(cls, conn: sqlite3.Connection, profile: str | None = None) -> Deps:
@@ -53,86 +61,141 @@ class Deps:
             router_params=clients.router_role.params,
             policy_params=clients.policy_role.params,
             max_output_retries=clients.max_output_retries,
+            policy_tool_mode=clients.policy_role.tool_mode,
+            max_tool_steps=clients.policy_role.max_tool_steps,
+            router_model=clients.router_model,
+            policy_model=clients.policy_model,
         )
 
 
 # --------------------------------------------------------------------------- nodes
 
 
-def _router_node(deps: Deps):
-    """Build the Router node: classify the ticket; leave `router_result` empty on invalid output."""
+def _router_node(deps: Deps, llm: RecordingClient) -> NodeFn:
+    """Build the Intake Router node: classify the ticket; leave `router_result` empty on failure."""
 
-    def node(state: TicketState) -> Update:
-        """Run the Router Agent."""
+    def node(state: TicketState) -> tuple[Update, dict[str, Any]]:
+        """Run the Intake Router Agent."""
         try:
-            result = router.route(
-                deps.router_llm,
+            outcome = router.route_result(
+                llm,
                 state.customer_message,
+                customer_replies=state.customer_replies,
                 params=deps.router_params,
                 max_retries=deps.max_output_retries,
             )
-        except LLMOutputError:
-            result = None
-        return {"router_result": result, "status": TicketStatus.ROUTED}
+            result, summary = outcome.value, {"outcome": "valid", "attempts": outcome.attempts}
+        except LLMOutputError as exc:
+            result, summary = None, {"outcome": "invalid", "error": str(exc)}
+        trace = llm.drain()
+        update = {
+            "router_result": result,
+            "llm_trace": [*state.llm_trace, *trace],
+            "status": TicketStatus.ROUTED,
+        }
+        return update, {**summary, "llm_calls": trace}
 
     return node
 
 
-def _order_policy_node(deps: Deps):
-    """Build the Order & Policy node: prefetch facts, then ask the model for a proposal."""
+def _order_policy_node(deps: Deps, llm: RecordingClient) -> NodeFn:
+    """Build the Order & Policy node (prefetch or agentic tool mode)."""
 
-    def node(state: TicketState) -> Update:
-        """Run the Order & Policy Agent in prefetch mode."""
+    def node(state: TicketState) -> tuple[Update, dict[str, Any]]:
+        """Run the Order & Policy Agent; snapshots for the guardrail are always prefetched."""
         assert state.router_result is not None
         facts = order_policy.prefetch(
             deps.conn, state.router_result, state.customer_id, state.submitted_on
         )
+        executor = order_policy.ToolExecutor(deps.conn, state.customer_id, state.submitted_on)
+        proposal = None
+        summary: dict[str, Any] = {"tool_mode": deps.policy_tool_mode}
         try:
-            proposal = order_policy.assess(
-                deps.policy_llm,
-                state.customer_message,
-                state.router_result,
-                facts,
-                state.submitted_on,
-                params=deps.policy_params,
-                max_retries=deps.max_output_retries,
-            )
-        except LLMOutputError:
-            proposal = None  # guardrail treats a missing proposal as G-UNKNOWN → human review
-        return {
+            if deps.policy_tool_mode == "agentic":
+                assessment = order_policy.assess_agentic(
+                    llm,
+                    state.customer_message,
+                    state.router_result,
+                    executor,
+                    state.submitted_on,
+                    params=deps.policy_params,
+                    max_retries=deps.max_output_retries,
+                    max_tool_steps=deps.max_tool_steps,
+                )
+            else:
+                assessment = order_policy.assess_prefetch(
+                    llm,
+                    state.customer_message,
+                    state.router_result,
+                    facts,
+                    state.submitted_on,
+                    params=deps.policy_params,
+                    max_retries=deps.max_output_retries,
+                )
+            proposal = assessment.proposal.value
+            summary |= {
+                "outcome": "valid",
+                "attempts": assessment.proposal.attempts,
+                "tool_steps": assessment.tool_steps,
+            }
+        except LLMOutputError as exc:
+            # A missing proposal is treated by the guardrail as G-UNKNOWN → human review.
+            summary |= {"outcome": "invalid", "error": str(exc)}
+        trace = llm.drain()
+        update = {
             "order": facts.order,
             "customer": facts.customer,
             "policy": facts.policy,
             "proposal": proposal,
+            "tool_calls": [*state.tool_calls, *executor.calls],
+            "llm_trace": [*state.llm_trace, *trace],
             "status": TicketStatus.ASSESSED,
         }
+        return update, {**summary, "llm_calls": trace}
 
     return node
 
 
-def _guardrail_node(state: TicketState) -> Update:
+def _guardrail_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
     """Run the deterministic guardrail engine."""
-    return {
+    update = {
         "guardrail_decision": guardrails.evaluate(state),
         "status": TicketStatus.GUARDRAIL_CHECKED,
     }
+    return update, {}
 
 
-def _approval_node(state: TicketState) -> Update:
+def _approval_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
     """Stub approval gate: pass through if a review is present, else mark awaiting approval."""
     if state.review is None:
-        return {"status": TicketStatus.AWAITING_APPROVAL}
-    return {}
+        return {"status": TicketStatus.AWAITING_APPROVAL}, {}
+    return {}, {"review": state.review}
 
 
-def _refund_node(state: TicketState) -> Update:
+def _refund_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
     """Execute the approved refund."""
-    return {"refund_record": refunds.execute_refund(state), "status": TicketStatus.REFUNDING}
+    update = {"refund_record": refunds.execute_refund(state), "status": TicketStatus.REFUNDING}
+    return update, {}
 
 
-def _finalize_node(state: TicketState) -> Update:
+def _finalize_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
     """Assemble the structured FinalDecision."""
-    return {"final_decision": finalizer.finalize(state), "status": TicketStatus.RESOLVED}
+    return {"final_decision": finalizer.finalize(state), "status": TicketStatus.RESOLVED}, {}
+
+
+def _audited(conn: sqlite3.Connection, name: str, fn: NodeFn) -> Callable[[TicketState], Update]:
+    """Wrap a node so it writes one audit event with its output, then returns its state update."""
+
+    def node(state: TicketState) -> Update:
+        """Run the node and log it."""
+        update, extra = fn(state)
+        logged = {k: v for k, v in update.items() if k not in ("llm_trace", "tool_calls")}
+        if "tool_calls" in update:
+            logged["tool_calls"] = update["tool_calls"][len(state.tool_calls) :]
+        audit.record_event(conn, state.ticket_id, name, {**logged, **extra})
+        return update
+
+    return node
 
 
 # --------------------------------------------------------------------------- routing
@@ -170,13 +233,19 @@ def _after_approval(state: TicketState) -> str:
 
 def build_graph(deps: Deps) -> CompiledStateGraph:
     """Wire all nodes and edges and return the compiled workflow graph."""
+    router_llm = RecordingClient(deps.router_llm, role="router", model=deps.router_model)
+    policy_llm = RecordingClient(deps.policy_llm, role="policy", model=deps.policy_model)
+    nodes: dict[str, NodeFn] = {
+        "router": _router_node(deps, router_llm),
+        "order_policy": _order_policy_node(deps, policy_llm),
+        "guardrail": _guardrail_node,
+        "approval": _approval_node,
+        "refund": _refund_node,
+        "finalize": _finalize_node,
+    }
     graph = StateGraph(TicketState)
-    graph.add_node("router", _router_node(deps))
-    graph.add_node("order_policy", _order_policy_node(deps))
-    graph.add_node("guardrail", _guardrail_node)
-    graph.add_node("approval", _approval_node)
-    graph.add_node("refund", _refund_node)
-    graph.add_node("finalize", _finalize_node)
+    for name, fn in nodes.items():
+        graph.add_node(name, _audited(deps.conn, name, fn))
 
     graph.add_edge(START, "router")
     graph.add_conditional_edges("router", _after_router, ["order_policy", "finalize"])

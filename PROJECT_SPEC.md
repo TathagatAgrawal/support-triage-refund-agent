@@ -297,6 +297,13 @@ The Order & Policy Agent supports two modes, selected per model role in config:
 
 Both modes produce the same `PolicyProposal`, so evals can compare them directly.
 
+**Agentic mode details:**
+
+- **Two phases.** A tool loop (native tool calling, `tool_choice: auto`, at most `max_tool_steps` model turns) gathers facts; then one structured call produces the `PolicyProposal` from the ticket plus the tool results. Keeping them separate avoids combining `tools` and `response_format` in one request, which providers support unevenly.
+- **Least-privilege tools.** `get_customer` takes no ID and always returns the ticket's customer; `get_order` only returns that customer's orders (another customer's order looks exactly like a missing one); all tools are read-only. Tool errors are returned to the model as results, never raised.
+- **Guardrail inputs don't depend on the model.** The graph always prefetches the order, customer, and policy snapshots that the guardrail checks, regardless of which tools the model chose to call.
+- **Opaque provider fields are echoed back.** Gemini attaches a `thought_signature` (in `extra_content`) to each function call and rejects the next turn without it; the adapter keeps any extra fields on a tool call and sends them back unchanged.
+
 ### 6.5 Configuration
 
 `config/llm.yaml` has two parts: **providers** (endpoint, API-key env var name, and a catalogue of models with per-model rate limits) and **profiles** (which provider/model each agent role uses). The active profile is chosen with `TRIAGE_LLM_PROFILE`. Secrets live only in `.env` (gitignored; template in `.env.example`); the config names the env var, never the key. The file is parsed and validated by `triage.llm.config`, which rejects unknown keys and profiles that reference undeclared providers or models.
@@ -390,7 +397,9 @@ stateDiagram-v2
 | `order_id_requests` | Order Check | Order-ID requests sent so far (each with reason: `missing` / `not_found` / `not_owned`) and the customer's replies |
 | `order`, `customer`, `policy` | Order & Policy | Snapshot of tool results used for the decision |
 | `proposal` | Order & Policy | Primary + fallback action, amount, reason code |
-| `llm_trace` | LLM layer | Per-call model, usage, retries, validation outcome |
+| `tool_calls` | Order & Policy | Tools the agent called in agentic mode (name, arguments, ok) |
+| `llm_trace` | LLM layer | One record per model call: role, model, prompt hash, tokens, latency, finish reason, requested tools, error |
+| `customer_replies` | Ask Customer | Customer answers to order-ID requests, re-read by the Intake Router |
 | `guardrail_decision` | Guardrail | `auto_ok` / `needs_approval` / `blocked` + triggered rule IDs |
 | `review` | Human | `approve` / `reject`, optional action override, optional approved amount, reviewer, note, timestamp |
 | `refund_record` | Refund Executor | Ledger entry ID + idempotency key |

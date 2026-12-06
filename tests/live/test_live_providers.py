@@ -44,6 +44,19 @@ def _print_state(profile: str, state: TicketState) -> None:
     for name, value in sections.items():
         rendered = value.model_dump_json(indent=2) if value is not None else "null"
         print(f"--- {name} ---\n{rendered}")
+    print("--- tool_calls ---")
+    for call in state.tool_calls:
+        print(f"  {call.name}({call.arguments}) ok={call.ok}")
+    print("--- llm_trace ---")
+    for r in state.llm_trace:
+        kind = (
+            f"tools={r.tool_calls}" if r.tool_calls else ("structured" if r.structured else "text")
+        )
+        print(
+            f"  {r.role:<6} {r.model:<36} {kind:<34} "
+            f"in={r.input_tokens:<5} out={r.output_tokens:<4} {r.latency_ms:>7.0f}ms"
+            + (f" ERROR {r.error}" if r.error else "")
+        )
 
 
 def _require_key(profile: str) -> None:

@@ -31,6 +31,16 @@ class RoleClients:
     policy_role: RoleConfig
     max_output_retries: int
 
+    @property
+    def router_model(self) -> str:
+        """Return the router's model label, e.g. "gemini/gemini-flash-lite-latest"."""
+        return f"{self.router_role.provider}/{self.router_role.model}"
+
+    @property
+    def policy_model(self) -> str:
+        """Return the policy agent's model label."""
+        return f"{self.policy_role.provider}/{self.policy_role.model}"
+
 
 @dataclass
 class ClientFactory:

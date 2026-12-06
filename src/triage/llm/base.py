@@ -17,6 +17,13 @@ class ToolCall(BaseModel):
     id: str
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+    provider_extra: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Opaque provider fields on the wire tool call (e.g. Gemini's "
+            "extra_content.google.thought_signature), echoed back unchanged in the next request"
+        ),
+    )
 
 
 class Message(BaseModel):

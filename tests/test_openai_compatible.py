@@ -150,6 +150,26 @@ def test_tools_and_tool_call_round_trip(captured):
     assert sent[1] == {"role": "tool", "tool_call_id": "c1", "content": '{"status": "shipped"}'}
 
 
+def test_provider_extra_fields_round_trip(captured):
+    """Opaque per-call fields (Gemini thought signatures) are kept and echoed back unchanged."""
+    signature = {"google": {"thought_signature": "sig-abc"}}
+    raw_call = {
+        "id": "c1",
+        "type": "function",
+        "index": 0,
+        "function": {"name": "get_order", "arguments": "{}"},
+        "extra_content": signature,
+    }
+    client = _client(_recording_handler(captured, _ok(tool_calls=[raw_call])))
+    response = client.generate([Message(role="user", content="u")])
+    assert response.tool_calls[0].provider_extra == {"extra_content": signature}
+
+    client.generate([Message(role="assistant", content="", tool_calls=response.tool_calls)])
+    sent_call = json.loads(captured[1].content)["messages"][0]["tool_calls"][0]
+    assert sent_call["extra_content"] == signature
+    assert "index" not in sent_call
+
+
 def test_429_with_retry_after_header():
     """HTTP 429 raises `RateLimitedError` carrying the Retry-After header value."""
     client = _client(lambda r: httpx.Response(429, headers={"Retry-After": "12"}, text="slow down"))
