@@ -18,7 +18,6 @@ from triage.state import (
     GuardrailOutcome,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     Resolution,
     RouterResult,
@@ -42,7 +41,7 @@ def _run(conn, make_ticket, route, proposal, customer_id="C-001", workflow=None)
 
 def test_small_refund_completes_without_review(conn, make_ticket):
     """A 19.99 in-window refund for a low-risk customer executes automatically."""
-    route = RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.LOW, order_id="ORD-1043")
+    route = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1043")
     proposal = PolicyProposal(
         eligibility=Eligibility.ELIGIBLE,
         primary_action=Action.REFUND,
@@ -67,7 +66,7 @@ def test_small_refund_completes_without_review(conn, make_ticket):
 
 def test_lower_configured_limit_sends_same_refund_to_review(conn, make_ticket):
     """With `auto_refund_limit` lowered to 10, the same ticket pauses for approval."""
-    route = RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.LOW, order_id="ORD-1043")
+    route = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1043")
     proposal = PolicyProposal(
         eligibility=Eligibility.ELIGIBLE,
         primary_action=Action.REFUND,
@@ -86,9 +85,7 @@ def test_rejected_refund_records_replacement_offer(conn, make_ticket):
     """A rejected refund with a replacement fallback records one offer and links it."""
     from triage.state import Review, ReviewDecision
 
-    route = RouterResult(
-        intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1042"
-    )
+    route = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1042")
     proposal = PolicyProposal(
         eligibility=Eligibility.ELIGIBLE,
         primary_action=Action.REFUND,
@@ -128,9 +125,7 @@ def test_offer_recording_is_idempotent(conn):
 
 def test_prefetch_includes_policy_for_every_category(conn, make_ticket):
     """A mixed electronics + apparel order gets both categories' clauses in the policy snapshot."""
-    route = RouterResult(
-        intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1100"
-    )
+    route = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1100")
     proposal = PolicyProposal(
         eligibility=Eligibility.ELIGIBLE,
         primary_action=Action.EXPLAIN_POLICY,

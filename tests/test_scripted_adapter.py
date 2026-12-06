@@ -7,7 +7,7 @@ import pytest
 from triage.llm import LLMClient, LLMOutputError, LLMResponse, Message
 from triage.llm.adapters.scripted import ScriptedLLMClient
 from triage.llm.structured import generate_structured
-from triage.state import Intent, Priority, RouterResult
+from triage.state import Intent, RouterResult
 
 MESSAGES = [Message(role="user", content="hello")]
 
@@ -19,14 +19,14 @@ def test_scripted_client_satisfies_protocol():
 
 def test_model_item_is_returned_as_parsed():
     """A scripted model instance is returned already parsed."""
-    expected = RouterResult(intent=Intent.ORDER_STATUS, priority=Priority.LOW)
+    expected = RouterResult(intent=Intent.ORDER_STATUS)
     llm = ScriptedLLMClient([expected])
     assert generate_structured(llm, MESSAGES, RouterResult) == expected
 
 
 def test_dict_item_is_validated():
     """A scripted dict goes through JSON validation into the schema."""
-    llm = ScriptedLLMClient([{"intent": "refund_request", "priority": "high", "order_id": "ORD-1"}])
+    llm = ScriptedLLMClient([{"intent": "refund_request", "order_id": "ORD-1"}])
     result = generate_structured(llm, MESSAGES, RouterResult)
     assert result.intent == Intent.REFUND_REQUEST
     assert result.order_id == "ORD-1"
@@ -48,7 +48,7 @@ def test_empty_response_raises_output_error():
 
 def test_callable_item_and_call_recording():
     """Callable items are evaluated lazily and every call is recorded."""
-    llm = ScriptedLLMClient([lambda messages, fmt: {"intent": "other", "priority": "low"}])
+    llm = ScriptedLLMClient([lambda messages, fmt: {"intent": "other"}])
     generate_structured(llm, MESSAGES, RouterResult)
     assert llm.remaining == 0
     assert llm.calls[0].response_format is RouterResult

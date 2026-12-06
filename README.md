@@ -6,7 +6,7 @@ See [PROJECT_SPEC.md](PROJECT_SPEC.md) for the design and [PROGRESS.md](PROGRESS
 
 ## How it works
 
-1. **Intake Router** (LLM) classifies the ticket (intent, priority, risk signals such as prompt injection) and extracts the order ID. If the order ID is missing or not the customer's, the workflow **pauses and asks the customer**.
+1. **Intake Router** (LLM) classifies the ticket (intent, risk signals such as prompt injection, used only by code) and extracts the order ID. If the order ID is missing or not the customer's, the workflow **pauses and asks the customer**.
 2. **Order & Policy Agent** (LLM) proposes a resolution (eligibility, action, amount, items, fallback, policy citations) from the order, customer, and policy facts. Facts are prefetched by code by default; an agentic mode lets the model look them up with native tool calling.
 3. **Guardrails** (pure code) decide: auto-approve, needs human approval, or blocked. Return windows are recomputed in code per item; refunds up to a configurable limit auto-complete only for low-risk customers.
 4. **Approval** pauses for a reviewer, who can approve (optionally editing the amount) or reject (optionally overriding the fallback). State is checkpointed in SQLite, so any process can resume it.
@@ -41,7 +41,7 @@ uv run triage --db demo.db audit TKT-0001
 uv run triage --db demo.db serve --date 2026-12-01     # http://127.0.0.1:8000/docs
 ```
 
-Customer-portal routes (orders with item IDs and return-by dates, ticket submission for a selected order, answering questions) and reviewer-console routes (approval queue, full ticket detail, review submission, audit). The API is designed to back a simple task-oriented UI (spec §13.3).
+Customer-portal routes (orders with item IDs and return-by dates, help-form tickets for a selected order with optional text, answering questions) and reviewer-console routes (approval queue, full ticket detail, review submission, audit). The API is designed to back a simple task-oriented UI (spec §13.3).
 
 ## Evals
 

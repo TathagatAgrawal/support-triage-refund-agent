@@ -16,12 +16,11 @@ from triage.state import (
     Eligibility,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     RouterResult,
 )
 
-ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1042")
+ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1042")
 PROPOSAL = PolicyProposal(
     eligibility=Eligibility.ELIGIBLE,
     primary_action=Action.REFUND,
@@ -49,8 +48,7 @@ def test_tool_loop_gathers_facts_then_proposes(executor):
     llm = ScriptedLLMClient(
         [
             _call("get_order", order_id="ORD-1042"),
-            _call("get_customer", call_id="c2"),
-            _call("get_return_policy", call_id="c3", category="electronics"),
+            _call("get_return_policy", call_id="c2", category="electronics"),
             LLMResponse(text="I have what I need."),
             PROPOSAL,
         ]
@@ -58,15 +56,15 @@ def test_tool_loop_gathers_facts_then_proposes(executor):
     result = assess_agentic(llm, "dead earcup", ROUTE, executor, BUSINESS_DATE)
 
     assert result.proposal.value == PROPOSAL
-    assert result.tool_steps == 4
-    assert [c.name for c in result.tool_calls] == ["get_order", "get_customer", "get_return_policy"]
+    assert result.tool_steps == 3
+    assert [c.name for c in result.tool_calls] == ["get_order", "get_return_policy"]
     assert all(c.ok for c in result.tool_calls)
 
-    loop_calls, proposal_call = llm.calls[:4], llm.calls[4]
+    loop_calls, proposal_call = llm.calls[:3], llm.calls[3]
     assert all(c.tools == TOOL_SPECS and c.response_format is None for c in loop_calls)
     assert proposal_call.tools is None and proposal_call.response_format is PolicyProposal
     facts = proposal_call.messages[-1].content
-    assert "HP-200" in facts and "recent_refunds" in facts and "DEF-01" in facts
+    assert "HP-200" in facts and "DEF-01" in facts
 
 
 def test_tool_messages_follow_openai_protocol(executor):
@@ -83,7 +81,8 @@ def test_tool_messages_follow_openai_protocol(executor):
 
 def test_step_limit_bounds_the_tool_loop(executor):
     """A model that never stops calling tools is cut off after `max_tool_steps` turns."""
-    llm = ScriptedLLMClient([_call("get_customer", call_id=f"c{i}") for i in range(2)] + [PROPOSAL])
+    looping = [_call("get_order", call_id=f"c{i}", order_id="ORD-1042") for i in range(2)]
+    llm = ScriptedLLMClient([*looping, PROPOSAL])
     result = assess_agentic(llm, "t", ROUTE, executor, BUSINESS_DATE, max_tool_steps=2)
     assert result.tool_steps == 2
     assert len(llm.calls) == 3
@@ -121,10 +120,38 @@ def test_get_order_normalizes_id(executor):
     assert result["order_id"] == "ORD-1042"
 
 
-def test_get_customer_takes_no_id_and_returns_ticket_customer(executor):
-    """`get_customer` ignores any ID the model passes and returns the ticket's customer."""
-    call = ToolCall(id="1", name="get_customer", arguments={"customer_id": "C-003"})
-    assert json.loads(executor.run(call))["customer_id"] == "C-001"
+def test_agent_has_no_customer_risk_tool(executor):
+    """Customer risk data is for the guardrails only: the agent has no tool that returns it."""
+    assert "get_customer" not in {t.name for t in TOOL_SPECS}
+    result = json.loads(executor.run(ToolCall(id="1", name="get_customer", arguments={})))
+    assert "Unknown tool" in result["error"]
+
+
+def test_prompts_contain_no_risk_information(conn):
+    """Neither mode's prompt carries intake risk signals or the customer's risk data."""
+    from triage.agents.order_policy import assess_prefetch, prefetch
+    from triage.state import RiskSignal
+
+    risky = ROUTE.model_copy(update={"risk_signals": [RiskSignal.CHARGEBACK_THREAT]})
+    facts = prefetch(conn, risky, "C-003", BUSINESS_DATE)  # Carol: high-risk account
+    assert facts.customer is not None and facts.customer.high_risk  # still fetched for guardrails
+
+    prefetch_llm = ScriptedLLMClient([PROPOSAL])
+    assess_prefetch(prefetch_llm, "refund or I dispute it", risky, facts, BUSINESS_DATE)
+    agentic_llm = ScriptedLLMClient([LLMResponse(text="done"), PROPOSAL])
+    executor = ToolExecutor(conn, "C-003", BUSINESS_DATE)
+    assess_agentic(agentic_llm, "refund or I dispute it", risky, executor, BUSINESS_DATE)
+
+    for call in [*prefetch_llm.calls, *agentic_llm.calls]:
+        text = " ".join(m.content for m in call.messages)
+        for leaked in (
+            "risk_signals",
+            "chargeback_threat",
+            "high_risk",
+            "recent_refunds",
+            "<customer>",
+        ):
+            assert leaked not in text, leaked
 
 
 @pytest.mark.parametrize(

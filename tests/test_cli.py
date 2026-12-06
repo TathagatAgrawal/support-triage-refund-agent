@@ -19,13 +19,12 @@ from triage.state import (
     Eligibility,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     RouterResult,
 )
 
 runner = CliRunner()
-ROUTE_NO_ID = RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id=None)
+ROUTE_NO_ID = RouterResult(intent=Intent.REFUND_REQUEST, order_id=None)
 PROPOSAL = PolicyProposal(
     eligibility=Eligibility.ELIGIBLE,
     primary_action=Action.REFUND,

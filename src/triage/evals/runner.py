@@ -86,7 +86,7 @@ def _first_attempt_valid(events) -> dict[str, bool]:
     for event in events:
         if event.node in ("router", "order_policy") and event.node not in seen:
             payload = event.payload
-            if "outcome" in payload:
+            if "outcome" in payload and payload["outcome"] != "from_form":  # no LLM call
                 seen[event.node] = payload["outcome"] == "valid" and payload.get("attempts") == 1
     return seen
 
@@ -105,7 +105,12 @@ def run_case(
     replies = iter(case.customer_replies)
     try:
         view = service.submit(
-            case.customer_id, case.message, submitted_on=case.submitted_on, ticket_id=case.id
+            case.customer_id,
+            case.message,
+            submitted_on=case.submitted_on,
+            ticket_id=case.id,
+            order_id=case.order_id,
+            preferences=case.preferences,
         )
         for _ in range(MAX_PAUSES):
             pending = view.pending

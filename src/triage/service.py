@@ -30,12 +30,14 @@ from triage.llm import Capabilities, GenerationParams, LLMError, LLMResponse, Me
 from triage.state import (
     Action,
     CustomerInfo,
+    CustomerPreferences,
     OrderInfo,
     Resolution,
     Review,
     ReviewDecision,
     TicketState,
     TicketStatus,
+    form_stands_alone,
 )
 
 DEFAULT_DB_PATH = Path("triage.db")
@@ -144,17 +146,32 @@ class TriageService:
         submitted_on: date | None = None,
         ticket_id: str | None = None,
         order_id: str | None = None,
+        preferences: CustomerPreferences | None = None,
     ) -> TicketView:
         """Create a ticket and run it until it finishes or pauses.
 
         `order_id` is the order the customer picked in a UI; it must be one of their orders. It is
-        used when the message itself names no order.
+        used when the message itself names no order. `preferences` are the help form's structured
+        choices (items, problem, preferred outcome); `item_ids` must belong to `order_id`. The
+        message may be empty when the form stands alone (an order and a specific problem).
         """
         if not message.strip():
-            raise TicketError("The ticket message is empty")
+            if not form_stands_alone(order_id, preferences):
+                raise TicketError(
+                    "The ticket message is empty; describe the problem, or pick an order and a "
+                    "problem other than 'other'"
+                )
+            message = ""
         self.customer(customer_id)  # raises NotFoundError
-        if order_id is not None:
-            self._customer_order(customer_id, order_id)  # raises NotFoundError
+        order = self._customer_order(customer_id, order_id) if order_id is not None else None
+        if preferences is not None and preferences.item_ids:
+            if order is None:
+                raise TicketError("item_ids need an order_id (the order the items belong to)")
+            unknown = set(preferences.item_ids) - {item.item_id for item in order.items}
+            if unknown:
+                raise NotFoundError(f"Items {sorted(unknown)} are not on order {order_id}")
+        if preferences is not None and preferences.is_empty:
+            preferences = None
         ticket_id = ticket_id or self._next_ticket_id()
         if self._row(ticket_id) is not None:
             raise TicketError(f"Ticket {ticket_id} already exists")
@@ -163,6 +180,7 @@ class TriageService:
             customer_id=customer_id,
             customer_message=message,
             selected_order_id=order_id,
+            preferences=preferences,
             submitted_on=submitted_on or date.today(),
         )
         self.conn.execute(

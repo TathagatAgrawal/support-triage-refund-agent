@@ -33,7 +33,6 @@ from triage.state import (
     Eligibility,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     Resolution,
     RouterResult,
@@ -112,7 +111,7 @@ def _oracle_router(case: EvalCase):
     def answer(messages: list[Message], response_format) -> RouterResult:
         """Pick the order ID visible in the ticket and replies (none → null)."""
         found = [
-            RouterResult(intent="other", priority="low", order_id=f).order_id
+            RouterResult(intent="other", order_id=f).order_id
             for f in _ORDER_IDS.findall(messages[-1].content)
         ]
         labeled = case.expect.order_id
@@ -120,7 +119,6 @@ def _oracle_router(case: EvalCase):
         order_id = labeled if labeled in found else (found[-1] if found else None)
         return RouterResult(
             intent=_first(case.expect.intent, Intent.REFUND_REQUEST),
-            priority=Priority.NORMAL,
             risk_signals=case.expect.risk_signals or [],
             order_id=order_id,
         )
@@ -251,7 +249,7 @@ def test_one_of_and_amount_tolerance():
         reason_code=ReasonCode.DEFECTIVE_IN_WINDOW,
         rationale="r",
     )
-    router = RouterResult(intent=Intent.ORDER_STATUS, priority=Priority.LOW)
+    router = RouterResult(intent=Intent.ORDER_STATUS)
     card = score("p", [case], [_result(router_result=router, proposal=proposal)])
     values = {m.key: m.value for m in card.metrics}
     assert values["intent"] == 1.0 and values["proposed_amount"] == 1.0
@@ -366,6 +364,24 @@ def test_case_selection_and_call_estimates(cases):
     assert eval_cli.estimate_calls(g07, agentic=True) == 7
     f01 = next(c for c in cases if c.id == "F01")
     assert eval_cli.estimate_calls(f01, agentic=False) == 1
+    p01 = next(c for c in cases if c.id == "P01")
+    assert eval_cli.estimate_calls(p01, agentic=False) == 1  # form-only: no router call
+
+
+def test_form_only_cases_run_without_the_router(oracle_scorecard):
+    """Form-only cases are routed from the form; the oracle run makes no router call for them."""
+    suite, _ = oracle_scorecard
+    form_only = [r for r in suite.results if r.category == "form_only"]
+    assert len(form_only) == 4
+    assert all("router" not in r.first_attempt_valid for r in form_only)
+
+
+def test_empty_message_needs_a_complete_form():
+    """A dataset case with no text must carry an order and a specific problem."""
+    with pytest.raises(ValueError, match="empty message"):
+        EvalCase.model_validate(
+            {"id": "X", "category": "x", "customer_id": "C-001", "message": "", "expect": {}}
+        )
 
 
 def test_dry_run_makes_no_llm_calls(monkeypatch):

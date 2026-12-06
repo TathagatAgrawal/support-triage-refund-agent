@@ -19,7 +19,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from triage.service import DEFAULT_DB_PATH, TicketError, TicketView, TriageService, decision_json
-from triage.state import Action
+from triage.state import Action, CustomerPreferences, PreferredOutcome, ProblemType
 
 app = typer.Typer(
     help="Support triage & refund guardrail agent.", no_args_is_help=True, add_completion=False
@@ -75,10 +75,7 @@ def _render(view: TicketView) -> None:
     if s.router_result:
         r = s.router_result
         signals = ", ".join(r.risk_signals) or "none"
-        console.print(
-            f"  intake: {r.intent.value}, priority {r.priority.value}, order {r.order_id}, "
-            f"risk {signals}"
-        )
+        console.print(f"  intake: {r.intent.value}, order {r.order_id}, risk {signals}")
     if s.proposal:
         p = s.proposal
         amount = f" {p.proposed_amount}" if p.proposed_amount is not None else ""
@@ -129,10 +126,24 @@ def _render_pending(pending: dict[str, Any]) -> None:
 
 @app.command()
 def submit(
-    message: Annotated[str, typer.Argument(help="The customer's ticket text.")],
+    message: Annotated[
+        str, typer.Argument(help="The customer's ticket text (optional with --order + --problem).")
+    ] = "",
     customer: Annotated[str, typer.Option("--customer", "-c", help="Customer ID.")] = "C-001",
     on: Annotated[
         str | None, typer.Option("--date", help="Business date YYYY-MM-DD (default today).")
+    ] = None,
+    order: Annotated[
+        str | None, typer.Option("--order", help="Order the ticket is about (like a UI pick).")
+    ] = None,
+    item: Annotated[
+        list[str] | None, typer.Option("--item", help="Item ID of --order (repeatable).")
+    ] = None,
+    problem: Annotated[
+        ProblemType | None, typer.Option("--problem", help="What's wrong (form choice).")
+    ] = None,
+    prefer: Annotated[
+        PreferredOutcome | None, typer.Option("--prefer", help="Preferred outcome.")
     ] = None,
 ) -> None:
     """Submit a ticket and run it until it finishes or pauses."""
@@ -140,8 +151,14 @@ def submit(
         submitted_on = date.fromisoformat(on) if on else None
     except ValueError:
         _fail(f"Invalid --date {on!r}; use YYYY-MM-DD")
+    preferences = CustomerPreferences(
+        item_ids=item or [], problem=problem, preferred_outcome=prefer
+    )
     try:
-        _render(_service(need_llm=True).submit(customer, message, submitted_on=submitted_on))
+        view = _service(need_llm=True).submit(
+            customer, message, submitted_on=submitted_on, order_id=order, preferences=preferences
+        )
+        _render(view)
     except TicketError as exc:
         _fail(str(exc))
 

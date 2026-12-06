@@ -14,7 +14,6 @@ from triage.state import (
     GuardrailOutcome,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     Resolution,
     Review,
@@ -25,9 +24,7 @@ from triage.state import (
 
 HEADPHONES = "My headphones arrived with one dead earcup on Order #ORD-1042; I want a refund."
 
-REFUND_ROUTE = RouterResult(
-    intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1042"
-)
+REFUND_ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1042")
 REFUND_PROPOSAL = PolicyProposal(
     eligibility=Eligibility.ELIGIBLE,
     primary_action=Action.REFUND,
@@ -130,7 +127,7 @@ def test_rejected_refund_with_override(run, make_ticket):
 
 def test_order_status_auto_resolves(run, make_ticket):
     """A non-monetary order-status request resolves without human review."""
-    route = RouterResult(intent=Intent.ORDER_STATUS, priority=Priority.LOW, order_id="ORD-1081")
+    route = RouterResult(intent=Intent.ORDER_STATUS, order_id="ORD-1081")
     proposal = PolicyProposal(
         eligibility=Eligibility.INELIGIBLE,
         primary_action=Action.ORDER_STATUS_UPDATE,
@@ -148,7 +145,7 @@ def test_order_status_auto_resolves(run, make_ticket):
 
 def test_out_of_scope_ticket_escalates_without_policy_call(run, make_ticket):
     """Intent `other` skips the policy agent and escalates."""
-    route = RouterResult(intent=Intent.OTHER, priority=Priority.LOW)
+    route = RouterResult(intent=Intent.OTHER)
     state, _, policy_llm = run(make_ticket("Do you sell bikes?"), [route])
 
     assert policy_llm.calls == []

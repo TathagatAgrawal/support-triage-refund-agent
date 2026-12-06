@@ -16,14 +16,13 @@ from triage.state import (
     Eligibility,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     RouterResult,
     TicketStatus,
 )
 
 HEADPHONES = "My headphones arrived with one dead earcup on Order #ORD-1042; I want a refund."
-ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1042")
+ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1042")
 PROPOSAL = PolicyProposal(
     eligibility=Eligibility.ELIGIBLE,
     primary_action=Action.REFUND,

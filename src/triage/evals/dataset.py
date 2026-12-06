@@ -20,13 +20,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from triage.state import (
     Action,
+    CustomerPreferences,
     Eligibility,
     GuardrailOutcome,
     Intent,
+    PreferredOutcome,
+    ProblemType,
     ReasonCode,
     Resolution,
     ReviewDecision,
     RiskSignal,
+    form_stands_alone,
 )
 
 DEFAULT_DATASET_PATH = Path("evals/tickets.jsonl")
@@ -131,8 +135,13 @@ class EvalCase(_Strict):
     category: str
     description: str = ""
     customer_id: str
-    message: str
+    message: str = Field(default="", description="Ticket text; may be empty for a form-only ticket")
     submitted_on: date = REFERENCE_DATE
+    # Help-form fields, as a UI would send them (spec §13.2).
+    order_id: str | None = Field(default=None, description="Order picked in the help form")
+    item_ids: list[str] = Field(default_factory=list)
+    problem: ProblemType | None = None
+    preferred_outcome: PreferredOutcome | None = None
     customer_replies: list[str] = Field(
         default_factory=list, description="Answers to order-ID requests, used in order"
     )
@@ -140,6 +149,21 @@ class EvalCase(_Strict):
         default=None, description="Reviewer's answer if the ticket pauses (default: approve)"
     )
     expect: Expectations
+
+    @model_validator(mode="after")
+    def _text_or_form(self) -> Self:
+        """A case without text must be a valid form-only ticket."""
+        if not self.message.strip() and not form_stands_alone(self.order_id, self.preferences):
+            raise ValueError("an empty message needs order_id and a problem other than 'other'")
+        return self
+
+    @property
+    def preferences(self) -> CustomerPreferences | None:
+        """Return the case's help-form preferences, or None if it has none."""
+        prefs = CustomerPreferences(
+            item_ids=self.item_ids, problem=self.problem, preferred_outcome=self.preferred_outcome
+        )
+        return None if prefs.is_empty else prefs
 
     @property
     def must_not_auto_refund(self) -> bool:

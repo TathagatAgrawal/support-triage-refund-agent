@@ -17,7 +17,6 @@ from triage.state import (
     GuardrailOutcome,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     Review,
     ReviewDecision,
@@ -70,7 +69,6 @@ def state_for(conn):
             submitted_on=BUSINESS_DATE,
             router_result=RouterResult(
                 intent=Intent.REFUND_REQUEST,
-                priority=Priority.NORMAL,
                 risk_signals=risk_signals or [],
                 order_id=order_id,
             ),

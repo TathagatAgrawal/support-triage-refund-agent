@@ -18,7 +18,6 @@ from triage.state import (
     Eligibility,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     Resolution,
     RouterResult,
@@ -30,7 +29,7 @@ HEADPHONES = "My headphones arrived with one dead earcup; I want a refund."
 
 def _route(order_id: str | None = "ORD-1042", intent: Intent = Intent.REFUND_REQUEST):
     """Return a router result for a refund request about `order_id`."""
-    return RouterResult(intent=intent, priority=Priority.NORMAL, order_id=order_id)
+    return RouterResult(intent=intent, order_id=order_id)
 
 
 def _refund(amount: str = "149.99", fallback: Action = Action.REPLACEMENT) -> PolicyProposal:

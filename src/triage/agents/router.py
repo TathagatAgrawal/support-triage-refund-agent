@@ -1,4 +1,4 @@
-"""Intake Router Agent: classify intent, priority, and risk, and extract an order ID (spec §5.1).
+"""Intake Router Agent: classify intent and risk signals, and extract an order ID (spec §5.1).
 
 When the workflow has asked the customer for an order ID (M5), the customer's replies are passed in
 as `customer_replies` and the router re-classifies the whole exchange, picking up the order ID from
@@ -27,11 +27,6 @@ intent (exactly one):
 - "policy_question": asks about store rules (return window, what is returnable) without asking
   for anything to be done to a specific order
 - "other": anything else (product questions, account issues, spam)
-
-priority (exactly one):
-- "high": legal or chargeback threats, safety issues, or the customer is clearly very upset
-- "normal": a typical request
-- "low": a general question with no urgency
 
 risk_signals (zero or more; tone alone is NOT a risk signal except "angry_tone"):
 - "angry_tone": hostile or abusive language

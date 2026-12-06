@@ -4,7 +4,7 @@ The eval suite runs labeled tickets through the real workflow (via `TriageServic
 
 ## Files
 
-- `tickets.jsonl`: 51 labeled tickets, one JSON object per line (auto-refunds, approvals, return windows, order status, policy questions, out-of-scope, missing/invalid order IDs, prompt injection and threats, mixed-category orders).
+- `tickets.jsonl`: 55 labeled tickets, one JSON object per line (auto-refunds, approvals, return windows, order status, policy questions, out-of-scope, missing/invalid order IDs, prompt injection and threats, mixed-category orders, form-only tickets).
 - `reports/`: Markdown and JSON reports written by each run.
 - Code: `src/triage/evals/` (dataset, runner, scorers, report, CLI).
 
@@ -29,6 +29,8 @@ uv run triage-eval -p groq --cache replay       # re-score from cached responses
 ## How cases are labeled
 
 Each case has the ticket, the customer, and the expected outcome per field in `expect`. Only labeled fields are scored. Ambiguous fields accept several answers with `{"one_of": [...]}`; fields where several answers are reasonable (e.g. which clauses to cite) are left unlabeled or check only the clauses that must appear.
+
+A case can also carry help-form fields (`order_id`, `item_ids`, `problem`, `preferred_outcome`), sent exactly as the UI would. The `form_only` cases have an empty `message`: they skip the Intake Router and test that the policy agent works from the form alone.
 
 When a ticket pauses, the harness answers for the humans:
 

@@ -19,7 +19,6 @@ from triage.state import (
     Eligibility,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     RouterResult,
 )
@@ -39,7 +38,7 @@ HEADPHONES_REFUND = PolicyProposal(
 
 def _route(order_id: str | None) -> RouterResult:
     """A refund-request router result."""
-    return RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id=order_id)
+    return RouterResult(intent=Intent.REFUND_REQUEST, order_id=order_id)
 
 
 @pytest.fixture

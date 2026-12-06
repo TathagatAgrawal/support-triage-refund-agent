@@ -22,7 +22,7 @@ from triage.state import RouterResult
 )
 def test_order_id_is_normalized(raw, normalized):
     """Loose order-ID formats are normalized; blanks become None; unknown formats are kept."""
-    assert RouterResult(intent="other", priority="low", order_id=raw).order_id == normalized
+    assert RouterResult(intent="other", order_id=raw).order_id == normalized
 
 
 def test_replies_are_included_in_order_as_untrusted_text():
@@ -36,9 +36,7 @@ def test_replies_are_included_in_order_as_untrusted_text():
 
 def test_route_picks_order_id_from_reply():
     """The router's (scripted) answer about a reply-provided order ID is returned normalized."""
-    llm = ScriptedLLMClient(
-        [{"intent": "refund_request", "priority": "normal", "order_id": "ord1043"}]
-    )
+    llm = ScriptedLLMClient([{"intent": "refund_request", "order_id": "ord1043"}])
     result = route(llm, "I want a refund", customer_replies=["it's ord1043"])
     assert result.order_id == "ORD-1043"
     assert "it's ord1043" in llm.calls[0].messages[1].content

@@ -13,7 +13,7 @@ MSGS = [
     Message(role="system", content="You route tickets."),
     Message(role="user", content="ticket"),
 ]
-VALID = '{"intent": "order_status", "priority": "low"}'
+VALID = '{"intent": "order_status"}'
 
 
 def _client(script, **caps) -> ScriptedLLMClient:

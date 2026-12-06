@@ -26,14 +26,6 @@ class Intent(StrEnum):
     OTHER = "other"
 
 
-class Priority(StrEnum):
-    """Ticket priority as set by the Router Agent."""
-
-    LOW = "low"
-    NORMAL = "normal"
-    HIGH = "high"
-
-
 class RiskSignal(StrEnum):
     """Risk signals the Router Agent may detect in the ticket text."""
 
@@ -222,7 +214,6 @@ class RouterResult(BaseModel):
     """Structured output of the Router Agent (spec §5.1)."""
 
     intent: Intent
-    priority: Priority
     risk_signals: list[RiskSignal] = Field(default_factory=list)
     order_id: str | None = None
 
@@ -278,6 +269,51 @@ class GuardrailDecision(BaseModel):
 
     outcome: GuardrailOutcome
     triggered_rules: list[str] = Field(default_factory=list)
+
+
+class ProblemType(StrEnum):
+    """What the customer says is wrong, picked from a form (spec §13.3)."""
+
+    DAMAGED_OR_DEFECTIVE = "damaged_or_defective"
+    NOT_WANTED = "not_wanted"
+    WRONG_ITEM = "wrong_item"
+    OTHER = "other"
+
+
+class PreferredOutcome(StrEnum):
+    """What the customer would like, picked from a form."""
+
+    REFUND = "refund"
+    REPLACEMENT = "replacement"
+    NOT_SURE = "not_sure"
+
+
+class CustomerPreferences(BaseModel):
+    """Structured choices from the help form. The policy agent weighs them; policy still decides."""
+
+    item_ids: list[str] = Field(
+        default_factory=list, description="Items of the selected order the request is about"
+    )
+    problem: ProblemType | None = None
+    preferred_outcome: PreferredOutcome | None = None
+
+    @property
+    def is_empty(self) -> bool:
+        """Return True if the customer expressed no preference at all."""
+        return not self.item_ids and self.problem is None and self.preferred_outcome is None
+
+
+def form_stands_alone(order_id: str | None, preferences: CustomerPreferences | None) -> bool:
+    """Return True if the help form alone says what the ticket is about, so text is optional.
+
+    That needs a selected order and a specific problem; "other" needs the customer's own words.
+    """
+    return (
+        order_id is not None
+        and preferences is not None
+        and preferences.problem is not None
+        and preferences.problem != ProblemType.OTHER
+    )
 
 
 class OrderIdRequest(BaseModel):
@@ -370,6 +406,9 @@ class TicketState(BaseModel):
     customer_message: str
     selected_order_id: str | None = Field(
         default=None, description="Order the customer picked in a UI; used if the text names none"
+    )
+    preferences: CustomerPreferences | None = Field(
+        default=None, description="Structured choices from a help form (items, problem, outcome)"
     )
     submitted_on: date = Field(
         description="Business date of submission; return windows are computed from it"

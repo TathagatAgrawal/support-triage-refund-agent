@@ -57,7 +57,7 @@ def test_end_to_end_request_through_registry(config, monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         """Record the request and answer with a valid RouterResult."""
         seen.append(request)
-        content = json.dumps({"intent": "order_status", "priority": "low"})
+        content = json.dumps({"intent": "order_status"})
         return httpx.Response(
             200, json={"choices": [{"message": {"content": content}}], "usage": {}}
         )

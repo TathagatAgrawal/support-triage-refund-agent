@@ -12,21 +12,24 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from triage.state import (
     Action,
+    CustomerPreferences,
     Eligibility,
     GuardrailOutcome,
     Intent,
-    Priority,
+    PreferredOutcome,
+    ProblemType,
     ReasonCode,
     Resolution,
     ReviewDecision,
     RiskSignal,
     TicketStatus,
+    form_stands_alone,
 )
 
 WaitingFor = Literal["customer", "reviewer"]
@@ -117,18 +120,64 @@ class CustomerTicketOut(BaseModel):
     message: str
     status: TicketStatus
     waiting_for: WaitingFor | None
+    preferences: PreferencesOut | None = Field(description="What the customer picked in the form")
     question: str | None = Field(description="What the customer needs to answer, if anything")
     outcome: CustomerOutcome | None
     timeline: list[TimelineEntry]
     created_at: datetime | None
 
 
+class PreferencesOut(BaseModel):
+    """The customer's structured choices from the help form."""
+
+    item_ids: list[str]
+    problem: ProblemType | None
+    preferred_outcome: PreferredOutcome | None
+
+
 class TicketCreate(BaseModel):
-    """A new ticket. Picking `order_id` in the UI means the customer need not type it."""
+    """A new ticket from the help form.
+
+    Picking `order_id` means the customer need not type it. `item_ids`, `problem`, and
+    `preferred_outcome` are the form's structured choices; the policy agent takes them into account
+    as the customer's preferences, but the return policy and the guardrails still decide. The
+    message is optional when an order and a specific problem are picked: the ticket is then routed
+    from the form without the Intake Router.
+    """
 
     customer_id: str
-    message: str = Field(min_length=1, max_length=4000)
+    message: str = Field(
+        default="",
+        max_length=4000,
+        description="Free text; optional given `order_id` and a `problem` other than `other`",
+    )
     order_id: str | None = Field(default=None, description="Order the customer selected")
+    item_ids: list[str] = Field(
+        default_factory=list, max_length=50, description="Items of `order_id` the request is about"
+    )
+    problem: ProblemType | None = Field(default=None, description="What's wrong, from the form")
+    preferred_outcome: PreferredOutcome | None = Field(
+        default=None, description="What the customer would like"
+    )
+
+    @model_validator(mode="after")
+    def _items_need_order(self) -> Self:
+        """Selected items only make sense together with the order they belong to."""
+        if self.item_ids and self.order_id is None:
+            raise ValueError("item_ids require order_id")
+        return self
+
+    @model_validator(mode="after")
+    def _message_or_form(self) -> Self:
+        """Require text unless the form alone says what is wrong (order + specific problem)."""
+        if self.message.strip():
+            return self
+        preferences = CustomerPreferences(problem=self.problem)
+        if not form_stands_alone(self.order_id, preferences):
+            raise ValueError(
+                "message is required unless order_id and a problem other than 'other' are given"
+            )
+        return self
 
 
 class ReplyIn(BaseModel):
@@ -217,10 +266,10 @@ class TicketDetailOut(BaseModel):
     customer_id: str
     message: str
     customer_replies: list[str]
+    preferences: PreferencesOut | None
     status: TicketStatus
     waiting_for: WaitingFor | None
     intent: Intent | None
-    priority: Priority | None
     risk_signals: list[RiskSignal]
     order_id: str | None
     order: OrderOut | None

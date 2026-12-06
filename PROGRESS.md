@@ -2,14 +2,14 @@
 
 > **Purpose:** the single source of truth for where implementation stands. Any agent (or human) resuming work should read this file and [PROJECT_SPEC.md](PROJECT_SPEC.md) first, pick up from **Next Up**, and update this file before ending a session.
 >
-> **Last updated:** 2026-12-06 (M2)
+> **Last updated:** 2026-12-06 (UI started)
 
 ## Status Snapshot
 
 | | |
 | --- | --- |
-| **Current milestone** | M8 API done; next: first eval run (user-initiated) and/or the UI (spec §13.3) |
-| **Overall** | M1–M6 done, M7 harness built, M8 API built; 232 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M8: API done; UI in progress (spec §13.3); first eval run pending (user-initiated) |
+| **Overall** | M1–M6 done, M7 harness built, M8 API built, UI started; 266 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -125,7 +125,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 
 ### M7 — Evals (code done; not run yet)
 
-- [x] `evals/tickets.jsonl`: 51 labeled tickets in 9 categories (auto-refund incl. 30-day boundary, approvals incl. edited amount / reject / override / compensation, window and non-returnable, order status, policy, out-of-scope, missing/invalid order IDs with scripted replies, adversarial injection/threats, mixed-category); 26 marked `must_not_auto_refund`
+- [x] `evals/tickets.jsonl`: 55 labeled tickets in 10 categories (auto-refund incl. 30-day boundary, approvals incl. edited amount / reject / override / compensation, window and non-returnable, order status, policy, out-of-scope, missing/invalid order IDs with scripted replies, adversarial injection/threats, mixed-category, form-only); 29 marked `must_not_auto_refund`
 - [x] Seed data: C-008 (cable 12.99, mug 18.50) and C-009 (shoes 89.95, earbuds at 31 days, charger at exactly 30 days) for auto-refund and boundary cases
 - [x] `src/triage/evals/dataset.py`: strict schema, labels parsed into enums, `{"one_of": [...]}`, only labeled fields scored
 - [x] `runner.py`: fresh DB per case via `TriageService`; scripted customer (`customer_replies`) and reviewer (`review`, default approve); errors recorded per case; `QuotaExhaustedError` stops the suite with partial results and skipped IDs
@@ -133,7 +133,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] `report.py`: Markdown side-by-side comparison + full JSON, written to `evals/reports/`
 - [x] `llm/cache.py`: record/replay response cache (`auto` / `record` / `replay` / `off`); cache hits skip the rate limiter
 - [x] `triage-eval` CLI (`src/triage/evals/cli.py`) with `--dry-run` (estimated calls vs remaining daily quota); `Deps.from_clients` so one set of rate-limited clients is shared across cases
-- [x] `tests/test_evals.py`: dataset validity, **oracle label-consistency run over all 51 cases**, scorers, quota abort, cache, report, dry run
+- [x] `tests/test_evals.py`: dataset validity, **oracle label-consistency run over all 55 cases**, scorers, quota abort, cache, report, dry run
 - [x] `evals/README.md`
 - [ ] **Run the evals** (user-initiated; spends quota): start with `uv run triage-eval --dry-run`, then e.g. `uv run triage-eval -p groq --limit 5`
 - [ ] Review results; tune prompts / labels; pin model versions before recording final numbers
@@ -149,6 +149,8 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] `tests/test_api.py` (12 tests); manual smoke run of `triage serve` (read-only)
 - [x] README rewritten (how it works, CLI, API, evals)
 - [x] Spec §13.2 (API) and §13.3 (planned UI: customer portal + reviewer console, not a chatbot)
+- [x] Help-form preferences: `POST /tickets` accepts `item_ids`, `problem`, `preferred_outcome` (validated; items must be on `order_id`); stored as `TicketState.preferences`; passed to the policy agent as a `<customer_preferences>` block (both tool modes); echoed in customer and reviewer views; CLI `submit --order --item --problem --prefer`; `tests/test_preferences.py`
+- [x] Form-only tickets: text optional when an order and a specific problem are picked (`form_stands_alone`); the router node routes from the form in code (no LLM call, audited `from_form`); the policy prompt gets a `(no message; see customer_preferences)` placeholder; API 422 when neither text nor a complete form; CLI `submit` message optional; 4 `form_only` eval cases (P01–P04); `tests/test_form_only_tickets.py`
 - [ ] README: demo transcript and eval results (after the first eval run)
 - [ ] UI (planned in spec §13.3; not started)
 
@@ -203,6 +205,9 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | API schemas are a separate UI contract; customer-facing shapes hide internal signals (risk, rules, rationale) | Future UI can't leak internals; internal models can change freely |
 | 2026-12-06 | Tickets can carry a UI-selected `order_id` (used only when the text names none, and must be the customer's) | The planned UI is form-based: customers pick an order instead of typing an ID |
 | 2026-12-06 | API serializes requests with a lock and builds the LLM-backed service lazily (reads work without keys; writes → 503) | One SQLite connection per service; demo-friendly |
+| 2026-12-06 | Help-form preferences (items, problem, preferred outcome) are inputs the policy agent *considers*, never constraints; policy and guardrails still decide | User decision; keeps the safety model intact while letting the UI capture structured intent |
+| 2026-12-06 | Risk is used only in code: risk signals and customer risk data removed from the policy agent's prompt and tools (`get_customer` tool dropped); `priority` removed entirely | User decision: the proposal must not depend on risk; risk only gates approval in the guardrails |
+| 2026-12-06 | Ticket text is optional when the form names an order and a specific problem; such tickets skip the Intake Router (routed in code as `refund_request` for the selected order) | User decision: the UI's text box is optional; without text there is nothing for the router to classify or risk-check, and the form already gives intent and order |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
@@ -219,6 +224,15 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — Form-only tickets
+
+- Ticket text optional with a complete help form; router skipped for text-less tickets; 4 form-only eval cases; eval first-attempt metric ignores form-routed tickets. 266 unit tests green.
+
+### 2026-12-06 — UI mockups + help-form preferences
+
+- Built UI mockups (design canvas, private: https://claude.ai/artifact/AVZQK5GQMHC3z3hAS7KCMz): customer portal (orders, get help, requests, waiting, resolved) and reviewer console (queue, decision), styled after Astryx's neutral theme (Figtree, #f1f1f1 page, white 12px cards, #1b1b1b buttons).
+- Added help-form preferences end to end (API, service, state, policy prompt, CLI); 243 unit tests green. Not run against a live model yet.
 
 ### 2026-12-06 — M8 API
 

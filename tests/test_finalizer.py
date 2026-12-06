@@ -13,7 +13,6 @@ from triage.state import (
     GuardrailOutcome,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     RefundRecord,
     Resolution,
@@ -55,7 +54,7 @@ def _state(
         customer_id="C-001",
         customer_message="m",
         submitted_on=BUSINESS_DATE,
-        router_result=RouterResult(intent=intent, priority=Priority.NORMAL) if intent else None,
+        router_result=RouterResult(intent=intent) if intent else None,
         proposal=proposal,
         guardrail_decision=GuardrailDecision(outcome=outcome, triggered_rules=["G-X"])
         if outcome

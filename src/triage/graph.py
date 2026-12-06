@@ -44,6 +44,7 @@ from triage.state import (
     Resolution,
     Review,
     ReviewDecision,
+    RouterResult,
     TicketState,
     TicketStatus,
 )
@@ -121,6 +122,11 @@ def _router_node(deps: Deps, llm: RecordingClient) -> NodeFn:
 
     def node(state: TicketState) -> tuple[Update, dict[str, Any]]:
         """Run the Intake Router Agent (also re-run after a customer reply without an order ID)."""
+        if not state.customer_message.strip() and not state.customer_replies:
+            # A form-only ticket: nothing for the model to read, so route from the form in code.
+            result = RouterResult(intent=Intent.REFUND_REQUEST, order_id=state.selected_order_id)
+            update = {"router_result": result, "status": TicketStatus.ROUTED}
+            return update, {"outcome": "from_form"}
         try:
             outcome = router.route_result(
                 llm,
@@ -161,9 +167,7 @@ def _order_policy_node(deps: Deps, llm: RecordingClient) -> NodeFn:
             state.submitted_on,
             lookback_days=lookback,
         )
-        executor = order_policy.ToolExecutor(
-            deps.conn, state.customer_id, state.submitted_on, lookback_days=lookback
-        )
+        executor = order_policy.ToolExecutor(deps.conn, state.customer_id, state.submitted_on)
         proposal = None
         summary: dict[str, Any] = {"tool_mode": deps.policy_tool_mode}
         try:
@@ -177,6 +181,7 @@ def _order_policy_node(deps: Deps, llm: RecordingClient) -> NodeFn:
                     params=deps.policy_params,
                     max_retries=deps.max_output_retries,
                     max_tool_steps=deps.max_tool_steps,
+                    preferences=state.preferences,
                 )
             else:
                 assessment = order_policy.assess_prefetch(
@@ -187,6 +192,7 @@ def _order_policy_node(deps: Deps, llm: RecordingClient) -> NodeFn:
                     state.submitted_on,
                     params=deps.policy_params,
                     max_retries=deps.max_output_retries,
+                    preferences=state.preferences,
                 )
             proposal = assessment.proposal.value
             summary |= {

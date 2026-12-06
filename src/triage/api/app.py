@@ -41,7 +41,7 @@ from triage.service import (
     TicketView,
     TriageService,
 )
-from triage.state import Action, Resolution, TicketState, TicketStatus
+from triage.state import Action, CustomerPreferences, Resolution, TicketState, TicketStatus
 
 DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://localhost:3000"
 _WAITING = {
@@ -98,6 +98,16 @@ class AppServices:
 
 
 # --------------------------------------------------------------------------- mapping
+
+
+def _preferences_out(state: TicketState) -> s.PreferencesOut | None:
+    """Map the ticket's form preferences, if any."""
+    p = state.preferences
+    if p is None:
+        return None
+    return s.PreferencesOut(
+        item_ids=p.item_ids, problem=p.problem, preferred_outcome=p.preferred_outcome
+    )
 
 
 def _order_out(summary: OrderSummary) -> s.OrderOut:
@@ -177,10 +187,10 @@ def _detail(view: TicketView, service: TriageService, business_date: date) -> s.
         customer_id=st.customer_id,
         message=st.customer_message,
         customer_replies=st.customer_replies,
+        preferences=_preferences_out(st),
         status=st.status,
         waiting_for=_WAITING.get(st.status),
         intent=router.intent if router else None,
-        priority=router.priority if router else None,
         risk_signals=router.risk_signals if router else [],
         order_id=router.order_id if router else st.selected_order_id,
         order=order,
@@ -274,6 +284,7 @@ def _customer_ticket(view: TicketView, service: TriageService) -> s.CustomerTick
         message=st.customer_message,
         status=st.status,
         waiting_for=_WAITING.get(st.status),
+        preferences=_preferences_out(st),
         question=_question(view.pending),
         outcome=outcome,
         timeline=_timeline(service.audit(st.ticket_id)),
@@ -452,11 +463,24 @@ def create_app(
         tags=["customer portal"],
     )
     def create_ticket(body: s.TicketCreate) -> s.CustomerTicketOut:
-        """Submit a ticket (optionally for a selected order); run it until it finishes or pauses."""
+        """Submit a help-form ticket; run it until it finishes or pauses.
+
+        Optional `order_id`, `item_ids`, `problem`, and `preferred_outcome` are passed to the policy
+        agent as the customer's preferences.
+        """
         with services.lock:
             service = services.write()
+            preferences = CustomerPreferences(
+                item_ids=body.item_ids,
+                problem=body.problem,
+                preferred_outcome=body.preferred_outcome,
+            )
             view = service.submit(
-                body.customer_id, body.message, submitted_on=business_date, order_id=body.order_id
+                body.customer_id,
+                body.message,
+                submitted_on=business_date,
+                order_id=body.order_id,
+                preferences=preferences,
             )
             return _customer_ticket(view, service)
 

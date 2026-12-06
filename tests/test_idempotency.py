@@ -24,7 +24,6 @@ from triage.state import (
     GuardrailOutcome,
     Intent,
     PolicyProposal,
-    Priority,
     ReasonCode,
     Resolution,
     Review,
@@ -34,7 +33,7 @@ from triage.state import (
     TicketStatus,
 )
 
-ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1042")
+ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, order_id="ORD-1042")
 
 
 def _proposal(amount: str = "149.99") -> PolicyProposal:

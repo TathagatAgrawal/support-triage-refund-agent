@@ -58,7 +58,7 @@ def select_cases(
 
 def estimate_calls(case: EvalCase, agentic: bool) -> int:
     """Roughly estimate LLM calls for a case (no retries, no cache hits)."""
-    calls = 1  # intake router
+    calls = 1 if case.message.strip() else 0  # intake router (skipped for form-only tickets)
     calls += sum(1 for reply in case.customer_replies if "ord" not in reply.lower())  # re-route
     intent = case.expect.intent
     if intent is not None and getattr(intent, "value", None) == Intent.OTHER.value:
