@@ -1,27 +1,40 @@
-# LLM configuration (spec §6.5, §6.7).
+# LLM configuration (spec §6.5, §6.7). Validated by `triage.llm.config`; unknown keys are errors.
 #
-# - `providers`: where to send requests, which env var holds the key, and per-model rate limits.
-# - `profiles`:  which provider/model each agent role uses. Pick one with TRIAGE_LLM_PROFILE (default: dev).
+# - `providers`: where to send requests, which env var holds the key, and per-model settings.
+# - `profiles`:  which provider/model each agent role uses. Pick one with TRIAGE_LLM_PROFILE
+#                (default: gemini-dev).
 # - Secrets never go here; only the NAME of the env var that holds them (see .env.example).
 #
-# Rate limits
+# Rate limits (enforced client-side by triage.llm.ratelimit)
 # - Free-tier numbers below are conservative values from public reports (Nov 2026). Google does not
 #   publish exact free-tier limits per model and applies them per Google Cloud PROJECT, not per key.
 #   Check your real limits at https://aistudio.google.com/rate-limit and adjust.
 # - rpm/tpm: requests/tokens per minute → the client WAITS until a slot is free.
 # - rpd/tpd: requests/tokens per day    → the client FAILS FAST (raises) instead of waiting for reset.
 # - Daily counters persist on disk (state_path) so they survive restarts and are shared across runs.
-# - safety_margin: use only this fraction of each quota, to absorb retries and clock skew.
+# - safety_margin: use only this fraction of each quota, to absorb retries and usage elsewhere.
 #
-# Model IDs: VERIFY against each provider's current model list before relying on them; pin exact
-# versions (not `-latest` aliases) before running evals, so results are reproducible.
+# Capabilities (drive the structured-output strategy, spec §6.3)
+# - supports_json_schema: provider constrains output to our JSON Schema.
+# - supports_json_mode:   provider guarantees *some* JSON object; schema goes in the prompt.
+# - neither:              schema goes in the prompt; JSON is extracted from free text.
+# - If a provider rejects schema-constrained requests, set supports_json_schema: false.
+#
+# extra_body: provider-specific fields merged into every request. Reasoning models spend output
+# tokens on thinking, so their max_tokens budgets below are generous and reasoning effort is low.
+#
+# Model IDs: VERIFY against each provider's current model list; pin exact versions (not `-latest`
+# aliases) before running evals, so results are reproducible.
 
 rate_limiting:
   state_path: .cache/llm_quota.sqlite3
   safety_margin: 0.9
+  max_retries: 3          # on HTTP 429 and transient (5xx / network) errors; each attempt counts
+  backoff_base_s: 2.0     # exponential backoff when the provider gives no Retry-After
+  max_backoff_s: 60.0     # a longer requested wait is treated as an exhausted provider-side quota
 
 structured_output:
-  max_retries: 2
+  max_retries: 2          # re-ask with the validation error fed back
 
 providers:
   gemini:
@@ -32,10 +45,14 @@ providers:
     models:
       gemini-flash-latest:        # stronger; tight free quota → reserve for spot checks / evals
         limits: { rpm: 5, tpm: 250000, rpd: 20 }
+        capabilities: { supports_tools: true, supports_json_schema: true, supports_json_mode: true }
+        extra_body: { reasoning_effort: low }
       gemini-flash-lite-latest:   # everyday hosted dev model
         limits: { rpm: 15, tpm: 250000, rpd: 500 }
+        capabilities: { supports_tools: true, supports_json_schema: true, supports_json_mode: true }
       gemma-3-27b-it:             # open-weights model served by the Gemini API; generous free quota
         limits: { rpm: 15, tpm: 15000, rpd: 1500 }
+        # no native JSON mode / tools: schema-in-prompt + extraction
 
   groq:
     kind: openai_compatible
@@ -45,8 +62,10 @@ providers:
     models:
       openai/gpt-oss-120b:
         limits: { rpm: 30, rpd: 1000, tpd: 200000 }
+        capabilities: { supports_tools: true, supports_json_schema: true, supports_json_mode: true }
+        extra_body: { reasoning_effort: low }
 
-  openrouter:
+  openrouter:   # later
     kind: openai_compatible
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY
@@ -56,31 +75,34 @@ providers:
       meta-llama/llama-3.3-70b-instruct:free:
         limits: { rpm: 20, rpd: 50 }
 
-  ollama:
+  ollama:       # later
     kind: openai_compatible
     base_url_env: OLLAMA_BASE_URL               # default http://localhost:11434/v1
     base_url: http://localhost:11434/v1
+    timeout_s: 300                              # local models can be slow on first load
     models:
-      qwen3:8b: {}                              # local: no limits
-      gemma3:12b: {}
+      qwen3:8b:                                 # local: no limits
+        capabilities: { supports_json_mode: true }
+      gemma3:12b:
+        capabilities: { supports_json_mode: true }
 
 profiles:
-  # Local development: free, unlimited, offline. Requires `ollama pull qwen3:8b`.
-  dev:
-    router: { provider: ollama, model: "qwen3:8b" }
-    policy: { provider: ollama, model: "qwen3:8b", tool_mode: prefetch }
-
-  # Hosted Gemini on the free tier, sized for day-to-day use.
+  # Hosted Gemini on the free tier, sized for day-to-day use. Default profile.
   gemini-dev:
-    router: { provider: gemini, model: gemini-flash-lite-latest, params: { temperature: 0, max_tokens: 256 } }
-    policy: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    router: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    policy: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 2048 } }
 
   # Primary target configuration. Free-tier daily quota is small; use sparingly.
   gemini:
-    router: { provider: gemini, model: gemini-flash-lite-latest, params: { temperature: 0, max_tokens: 256 } }
-    policy: { provider: gemini, model: gemini-flash-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    router: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    policy: { provider: gemini, model: gemini-flash-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 4096 } }
 
-  # Optional alternative free hosted option.
+  # Second hosted free option.
   groq:
-    router: { provider: groq, model: openai/gpt-oss-120b, params: { temperature: 0, max_tokens: 256 } }
-    policy: { provider: groq, model: openai/gpt-oss-120b, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    router: { provider: groq, model: openai/gpt-oss-120b, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    policy: { provider: groq, model: openai/gpt-oss-120b, tool_mode: prefetch, params: { temperature: 0, max_tokens: 2048 } }
+
+  # Local development: free, unlimited, offline. Requires `ollama pull qwen3:8b`. (later)
+  dev:
+    router: { provider: ollama, model: "qwen3:8b", tool_mode: prefetch }
+    policy: { provider: ollama, model: "qwen3:8b", tool_mode: prefetch }

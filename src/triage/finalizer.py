@@ -50,6 +50,11 @@ def _review_summary(state: TicketState) -> ReviewSummary | None:
         decision=state.review.decision,
         reviewer=state.review.reviewer,
         override_applied=state.review.override_action is not None,
+        amount_edited=(
+            state.review.approved_amount is not None
+            and state.proposal is not None
+            and state.review.approved_amount != state.proposal.proposed_amount
+        ),
     )
 
 

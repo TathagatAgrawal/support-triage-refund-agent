@@ -2,15 +2,15 @@
 
 > **Purpose:** the single source of truth for where implementation stands. Any agent (or human) resuming work should read this file and [PROJECT_SPEC.md](PROJECT_SPEC.md) first, pick up from **Next Up**, and update this file before ending a session.
 >
-> **Last updated:** 2026-12-06
+> **Last updated:** 2026-12-06 (M2)
 
 ## Status Snapshot
 
 | | |
 | --- | --- |
-| **Current milestone** | M2 — LLM layer (in progress) |
-| **Overall** | M1 done; M2 started (LLM config + rate-limit settings for Gemini in place, not yet enforced); 34 tests green; CI on GitHub Actions |
-| **Blockers** | None |
+| **Current milestone** | M2 — LLM layer: code complete, **live verification against Gemini/Groq pending** (needs user's API keys) |
+| **Overall** | M1 done; M2 implemented (adapter, rate limiter, structured output, registry); 76 unit tests green, 6 live tests skip without keys; CI on GitHub Actions |
+| **Blockers** | Live M2 verification needs `GEMINI_API_KEY` and `GROQ_API_KEY` in `.env` |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
 
@@ -18,12 +18,11 @@
 
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
-1. **User:** decide "build vs. reuse the LLM layer" (recommendation: own thin OpenAI-compatible adapter on `httpx`; see Open Questions). Also: user creates `.env` from `.env.example` with `GEMINI_API_KEY` and `GROQ_API_KEY`, and verifies model IDs and free-tier limits (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page), updating `config/llm.yaml`.
-   - **Priority (user, 2026-12-06): make Gemini and Groq work end to end first; Ollama and OpenRouter come after.**
-2. Implement `src/triage/llm/adapters/openai_compatible.py` (must work against Gemini's OpenAI-compatible endpoint and Ollama), incl. tool-call translation, `429`/`Retry-After` handling.
-3. Implement `src/triage/llm/ratelimit.py` per spec §6.7 (rpm/tpm wait, rpd/tpd fail fast, SQLite-persisted daily counters, provider reset timezone, safety margin) with tests using a fake clock.
-4. Implement `src/triage/llm/registry.py`: load `.env` (add `python-dotenv` via `uv add`), load config (`triage.llm.config`), build rate-limited adapters for the active profile, and construct `graph.Deps`.
-5. Strategy selection + retry-with-feedback in `src/triage/llm/structured.py` (spec §6.3) + `tests/test_structured_output.py`; then smoke-test with the `gemini-dev` and `groq` profiles (Ollama `dev` and OpenRouter later).
+1. **User:** create `.env` from `.env.example` with `GEMINI_API_KEY` and `GROQ_API_KEY`; check model IDs and free-tier limits (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
+2. Run `uv run pytest -m live -v` (about 4-8 requests per profile). Fix whatever real providers reject. Likely suspects: `supports_json_schema` (set to `false` if the provider rejects our schema), `extra_body.reasoning_effort`, and `max_tokens` too small for reasoning models (shows up as `finish_reason=length`). Record findings in the Session Log.
+3. Start M3: `agentic` tool mode for the Order & Policy agent, an intake prompt that also extracts order IDs from customer replies, and audit logging of every LLM call using `generate_structured_result` (attempts, usage, latency).
+4. Then M4: full guardrails incl. `G-AUTO-REFUND` / `G-RISK-SIGNAL` from `config/workflow.yaml`, and route `auto_ok` refunds to the Refund Executor in `graph.py`.
+5. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
 
@@ -63,41 +62,47 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 
 ### M2 — LLM layer
 
-- [ ] `llm/base.py`: full `Capabilities`, `GenerationParams`, usage/latency in `LLMResponse` — §6.2
-- [ ] `llm/structured.py`: strategy selection (JSON schema → JSON mode → prompt+extract), Pydantic validation, retry with error feedback, "invalid" result after max retries — §6.3
+- [x] `llm/base.py`: `Capabilities`, `GenerationParams`, `Usage`, `finish_reason`, assistant `tool_calls` on `Message`, error hierarchy (`LLMError`, `LLMOutputError`, `ProviderError`, `RateLimitedError`, `QuotaExhaustedError`) — §6.2
+- [x] `llm/structured.py`: strategy by capability (schema in prompt unless JSON-schema supported), JSON extraction (fences/prose), retry with validation-error feedback, `generate_structured_result` with attempts/usage/latency — §6.3
 - [x] `config/llm.yaml`: providers (Gemini, Groq, OpenRouter, Ollama) with per-model rate limits, and profiles `dev` / `gemini-dev` / `gemini` / `groq` — §6.5
 - [x] `llm/config.py`: typed, strict loader + validation; `tests/test_llm_config.py` — §6.5
 - [x] `.env.example` (API keys, `TRIAGE_LLM_PROFILE`, `OLLAMA_BASE_URL`); `.env` gitignored, `.env.example` tracked
-- [ ] `llm/ratelimit.py`: enforce `config/llm.yaml` limits — §6.7
-- [ ] `llm/registry.py`: load `.env`, build rate-limited adapters per role from the active profile; API keys from env only — §6.5
-- [ ] `llm/adapters/openai_compatible.py` (via `httpx`) incl. tool-call translation and `429` backoff
-- [ ] `tests/test_structured_output.py` (valid, repairable, unrecoverable outputs)
-- [ ] Smoke test (first): `gemini-dev` (Gemini free tier) and `groq` profiles, opt-in tests marked so CI never calls real models
+- [x] `llm/ratelimit.py`: `QuotaStore` (SQLite daily counters), `RateLimiter` (rpm/tpm sliding-window wait, rpd/tpd fail fast, provider-timezone day rollover, safety margin), `RateLimitedClient` (every attempt counted; retries 429/5xx/network with Retry-After or exponential backoff; over-long waits → `QuotaExhaustedError`) — §6.7
+- [x] `llm/registry.py`: loads `.env`, builds rate-limited clients per role; roles on the same provider/model share one limiter; `graph.Deps.from_profile(conn, profile)` — §6.5
+- [x] `llm/adapters/openai_compatible.py` (`httpx`): request/response translation, tools + tool calls, `json_schema` (with `$ref` inlining) / `json_object` response formats, `extra_body`, 429 (`Retry-After` header or Gemini `retryDelay`), retryable 5xx/timeouts
+- [x] Config: per-model `capabilities` and `extra_body`, provider `timeout_s`, retry settings; default profile `gemini-dev`
+- [x] Unit tests (mocked HTTP / fake clock, no network): `test_openai_compatible.py`, `test_ratelimit.py`, `test_structured_output.py`, `test_registry.py`
+- [x] Live smoke tests `tests/live/test_live_providers.py` (`-m live`, excluded by default and in CI; skip without keys): router, full graph, tool-call round trip for `gemini-dev` and `groq`
+- [ ] **Run live smoke tests for `gemini-dev` and `groq` and fix provider quirks** (needs keys)
 - [ ] Smoke test (later): `dev` profile (Ollama) and an OpenRouter profile
 
 ### M3 — Agents
 
-- [ ] `agents/router.py`: prompt + `RouterResult` output; flags `INJECTION_ATTEMPT` — §5.1
+- [ ] `agents/router.py` (Intake Router): prompt + `RouterResult`; flags `INJECTION_ATTEMPT`; can extract an order ID from a customer's reply to an order-ID request — §5, §5.1
 - [ ] `agents/order_policy.py`: `agentic` mode (bounded tool loop, max steps from config) — §6.4
 - [ ] `agents/order_policy.py`: `prefetch` mode (orchestrator fetches data, model only reasons) — §6.4
 - [ ] Both modes emit `PolicyProposal` incl. `fallback_action` and `reason_code` — §5.2
-- [ ] Log every LLM call to the audit log (role, model, prompt hash, tokens, latency, retries, validation outcome) — §6.6
+- [ ] Log every LLM call to the audit log (role, model, prompt hash, tokens, latency, retries, validation outcome) — §6.6; use `generate_structured_result`
 
 ### M4 — Guardrails + finalizer
 
-- [ ] `config/guardrails.yaml` (threshold, repeat-refund window/count, etc.) — §8.2
-- [ ] `guardrails.py`: pure `evaluate(state) -> GuardrailDecision`, all rules in §8.1, precedence `blocked > needs_approval > auto_ok`, record all triggered rule IDs
-- [ ] `tests/test_guardrails.py`: one test per rule + precedence + invalid-LLM-output → `G-UNKNOWN`
+- [ ] `config/workflow.yaml` + typed loader: `guardrails.auto_refund_limit` (default 50.00), `repeat_refund_limit`, `repeat_refund_lookback_days`, `risk_signals_requiring_review`; `intake.max_order_id_requests` — §8.2
+- [ ] `guardrails.py`: pure `evaluate(state, config) -> GuardrailDecision`, all rules in §8.1 (remove M1's `G-ANY-REFUND`; add `G-THRESHOLD`, `G-WINDOW`, `G-RISK-FLAG`, `G-REPEAT`, `G-RISK-SIGNAL`, `G-AMOUNT-CAP`, `G-AUTO-REFUND`), precedence `blocked > needs_approval > auto_ok`, record all triggered rule IDs
+- [ ] `graph.py`: route `auto_ok` + `primary_action = refund` to the Refund Executor (auto-refund path; no review)
+- [ ] `tests/test_guardrails.py`: one test per rule + precedence + auto-refund boundary (exactly at the limit) + invalid-LLM-output → `G-UNKNOWN`
 - [ ] `finalizer.py`: resolution logic table in §10; calls `offer_alternative` where relevant
 - [ ] `tests/test_finalizer.py`: every row of the resolution table
 
 ### M5 — Pause / resume
 
+- [ ] Order Check node (code): for `refund_request` / `order_status`, require an order ID that exists and belongs to the customer — §3, §5
+- [ ] Ask-customer pause via `interrupt()`: status `awaiting_customer`, request reason `missing` / `not_found` / `not_owned`; resume payload `{"reply": str}`; extract `ORD-\d+` by regex, Intake Router as fallback; escalate after `max_order_id_requests` — §3, §9.2
 - [ ] Approval node using LangGraph `interrupt()` — §9.2
 - [ ] SQLite checkpointer keyed by `ticket_id`
-- [ ] Resume payload validation (`decision`, `override_action`, `reviewer`, `note`)
-- [ ] `cli.py` (Typer + Rich): `submit`, `pending`, `show`, `approve`, `reject --override`, `decision`, `audit` — §13.1; repoint `[project.scripts] triage` to it
-- [ ] `tests/test_graph_resume.py`: pause, restart process (new graph instance), resume both paths
+- [ ] Resume payload validation (`decision`, `approved_amount`, `override_action`, `reviewer`, `note`); edited amount must be > 0 and ≤ order total, otherwise rejected back to the reviewer with the ticket still paused. (`Review.approved_amount` and `ReviewSummary.amount_edited` already exist; the refund stub already uses the approved amount.)
+- [ ] `cli.py` (Typer + Rich): `submit`, `reply`, `pending`, `show`, `approve [--amount]`, `reject --override`, `decision`, `audit` — §13.1; repoint `[project.scripts] triage` to it
+- [ ] `tests/test_graph_resume.py`: pause, restart process (new graph instance), resume all paths (approve, approve with edited amount, reject, customer reply valid / invalid / asks exhausted)
+- [ ] No timeouts on paused tickets (by design)
 
 ### M6 — Idempotent refunds
 
@@ -106,7 +111,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 
 ### M7 — Evals
 
-- [ ] `evals/tickets.jsonl`: ~50 labeled tickets covering every category in §14.2 (incl. prompt injection)
+- [ ] `evals/tickets.jsonl`: ~50 labeled tickets covering every category in §14.2 (incl. prompt injection, auto-refund vs approval boundary, missing order IDs with scripted customer replies)
 - [ ] `evals/scorers.py`: exact-match, numeric tolerance, set overlap, unauthorized-refund hard fail — §14.1, §14.3
 - [ ] `evals/run_evals.py`: scripted reviewer, model matrix from config, both tool modes — §14.4
 - [ ] Record/replay LLM cache for offline reproducible runs — §6.6
@@ -115,7 +120,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 
 ### M8 — API + polish
 
-- [ ] `api.py` (FastAPI): endpoints in §13.2
+- [ ] `api.py` (FastAPI): endpoints in §13.2 (incl. `POST /tickets/{id}/reply`)
 - [ ] Audit view (CLI `audit` pretty output)
 - [ ] README: setup, config, demo transcript, eval results
 
@@ -130,7 +135,7 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | No customer-facing reply; output is a deterministic, structured `FinalDecision`. Response Agent removed | Educational project; makes all outputs exact-match scorable |
 | 2026-12-06 | No LLM-as-a-judge in evals | Every scored field is structured; free-text `rationale` is for reviewers only and is not scored |
 | 2026-12-06 | Order & Policy agent proposes a `fallback_action` up front; on reject the finalizer applies it (or a reviewer override) | Reject path needs no extra LLM call |
-| 2026-12-06 | Every refund requires approval (`G-ANY-REFUND`) | Matches the core requirement; threshold rules exist to relax later |
+| 2026-12-06 | ~~Every refund requires approval (`G-ANY-REFUND`)~~ superseded below | — |
 | 2026-12-06 | `uv` manages project, deps, and venv; Python 3.12; package module `triage` (via `[tool.uv.build-backend] module-name`), CLI command `triage` | Matches spec layout; reproducible env via `uv.lock` |
 | 2026-12-06 | SQL files live in `src/triage/data/` (not top-level `data/` as in spec §16) and load via `importlib.resources` | Ships inside the wheel; works regardless of CWD |
 | 2026-12-06 | `TicketState.submitted_on` is the business date for all window / lookback math; no wall-clock `today()` | Deterministic tests and evals |
@@ -141,21 +146,37 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Bring-up order: Gemini and Groq first, then Ollama and OpenRouter. `.env.example` defaults to `TRIAGE_LLM_PROFILE=gemini-dev` | User priority |
 | 2026-12-06 | Per-model rate limits in `config/llm.yaml`: rpm/tpm wait, rpd/tpd fail fast, persisted daily counters, provider reset timezone, 90% safety margin (spec §6.7) | Stay within free quotas; Gemini free-tier daily caps are small and per Google Cloud project |
 | 2026-12-06 | Free-tier numbers in `config/llm.yaml` are conservative public reports (Nov 2026), not official; model IDs use `-latest` aliases for now and must be pinned before evals | Google doesn't publish per-model free limits; real values are on the AI Studio rate-limit page |
+| 2026-12-06 | **Own thin OpenAI-compatible adapter** on `httpx`; no multi-provider library | User decision; Gemini/Groq/OpenRouter/Ollama all speak this API; fewer dependencies; more educational |
+| 2026-12-06 | Adapter makes exactly one HTTP request per call; all retries live in `RateLimitedClient`, so every attempt (incl. 429s) is counted against the quota | Accurate quota accounting |
+| 2026-12-06 | Structured-output retries feed the invalid output + validation error back to the model (default 2 retries, `structured_output.max_retries`) | Spec §6.3 |
+| 2026-12-06 | Live provider tests are opt-in (`pytest -m live`), excluded by default via `addopts`, skipped when keys are missing; CI never calls real models | Protect free quotas; keep CI hermetic |
+| 2026-12-06 | **Auto-refund limit:** refunds ≤ `auto_refund_limit` (config, default $50) auto-complete for low-risk customers (no high-risk flag, below repeat-refund limit, no `injection_attempt` / `chargeback_threat` / `legal_threat` signal) and eligible; everything else needs approval. New rules `G-AUTO-REFUND`, `G-RISK-SIGNAL`; `G-ANY-REFUND` removed (spec §8) | User decision |
+| 2026-12-06 | **Reviewers can edit the refund amount** on approve (`approved_amount`, must be > 0 and ≤ order total); `FinalDecision.review.amount_edited` records it (spec §9.2) | User decision |
+| 2026-12-06 | **Intake asks for the order ID** when it is missing, not found, or not the customer's: `awaiting_customer` pause, up to `max_order_id_requests` (default 2), then escalate (spec §3) | User decision; replaces "escalate on missing order ID" |
+| 2026-12-06 | **No approval timeouts**: paused tickets wait indefinitely | Personal educational project, not production |
+| 2026-12-06 | Guardrail and intake thresholds live in `config/workflow.yaml` (renamed from the planned `config/guardrails.yaml`) | One config for non-LLM workflow settings |
 
 ## Open Questions
 
 Mirror of spec §18. Move items to the Decision Log once resolved.
 
 - [x] ~~Which LLM provider?~~ → Gemini primary (see Decision Log). Still open for M7: which other models join the eval matrix, and how to fit eval runs into Gemini's free daily quota (spread over days / record-replay cache / paid tier).
-- [ ] **(Blocks M2)** Write thin LLM adapters ourselves, or wrap an existing multi-provider library behind `LLMClient`? Candidates considered: LiteLLM (broadest; heavy, gateway-oriented; had a compromised PyPI release in Mar 2026), any-llm (lighter LiteLLM-style API), Instructor (structured output + retries on top of provider SDKs), PydanticAI (full agent framework; overlaps LangGraph), LangChain chat models (`langchain-google-genai`; natural with LangGraph), Google's `google-genai` SDK (native Gemini only). Recommendation: own thin OpenAI-compatible adapter on `httpx`, since Gemini, Groq, OpenRouter, and Ollama all expose that API; add a native `google-genai` adapter only if a Gemini-specific feature is needed.
-- [ ] Allow small in-policy refunds to auto-complete, or keep approval for all refunds?
-- [ ] Should reviewers be able to edit the refund amount before approving?
-- [ ] Tickets without an order ID: escalate (current) or look up by customer history?
-- [ ] Pending-approval timeout / escalation needed?
+- [x] ~~Build vs. reuse the LLM layer~~ → own thin adapter (see Decision Log).
+- [x] ~~Auto-complete small refunds?~~ → yes, below a configurable limit for low-risk customers.
+- [x] ~~Reviewer edits refund amount?~~ → yes.
+- [x] ~~Tickets without an order ID?~~ → the intake step asks the customer for it.
+- [x] ~~Approval timeouts?~~ → no.
 
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — M2 implementation + design decisions
+
+- Implemented M2: OpenAI-compatible adapter, rate limiter + retrying wrapper, structured-output engine with retry/feedback, registry, `Deps.from_profile`. 76 unit tests green (all hermetic).
+- Added opt-in live tests for `gemini-dev` and `groq`; **not run yet** (no `.env` on this machine). Expect to tune `capabilities` / `extra_body` / `max_tokens` per provider after the first live run.
+- `Review.approved_amount` + `ReviewSummary.amount_edited` added now (the refund stub honors it); the rest of the four user decisions is spec-only, scheduled in M4/M5.
+- Default LLM profile changed from `dev` (Ollama) to `gemini-dev`.
 
 ### 2026-12-06 — Gemini + LLM config with rate limits
 

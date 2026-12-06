@@ -35,15 +35,15 @@ def test_dict_item_is_validated():
 def test_malformed_text_raises_output_error():
     """Unparseable text surfaces as `LLMOutputError`, not a raw validation error."""
     llm = ScriptedLLMClient(["not json"])
-    with pytest.raises(LLMOutputError):
-        generate_structured(llm, MESSAGES, RouterResult)
+    with pytest.raises(LLMOutputError, match="after 1 attempts"):
+        generate_structured(llm, MESSAGES, RouterResult, max_retries=0)
 
 
 def test_empty_response_raises_output_error():
     """A response with neither text nor parsed object raises `LLMOutputError`."""
     llm = ScriptedLLMClient([LLMResponse()])
     with pytest.raises(LLMOutputError):
-        generate_structured(llm, MESSAGES, RouterResult)
+        generate_structured(llm, MESSAGES, RouterResult, max_retries=0)
 
 
 def test_callable_item_and_call_recording():

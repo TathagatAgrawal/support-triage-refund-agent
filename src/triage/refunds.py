@@ -24,14 +24,17 @@ def execute_refund(state: TicketState) -> RefundRecord | None:
     M1 stub: does not touch the ledger yet (see module docstring).
     """
     proposal, order, review = state.proposal, state.order, state.review
-    if proposal is None or order is None or review is None or proposal.proposed_amount is None:
+    if proposal is None or order is None or review is None:
         return None
-    key = idempotency_key(state.ticket_id, order.order_id, proposal.proposed_amount)
+    amount = review.approved_amount if review.approved_amount is not None else proposal.proposed_amount
+    if amount is None:
+        return None
+    key = idempotency_key(state.ticket_id, order.order_id, amount)
     return RefundRecord(
         refund_id=f"RF-{key[:10].upper()}",
         idempotency_key=key,
         order_id=order.order_id,
         ticket_id=state.ticket_id,
-        amount=proposal.proposed_amount,
+        amount=amount,
         approved_by=review.reviewer,
     )

@@ -81,6 +81,19 @@ def test_approved_refund_executes_and_resolves(run, make_ticket):
     assert decision.review is not None and decision.review.decision == ReviewDecision.APPROVE
 
 
+def test_approved_refund_with_edited_amount(run, make_ticket):
+    """A reviewer-edited amount is what gets refunded, and the edit is recorded."""
+    ticket = make_ticket(HEADPHONES)
+    ticket.review = Review(decision=ReviewDecision.APPROVE, reviewer="alex", approved_amount=Decimal("75.00"))
+    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
+
+    decision = state.final_decision
+    assert decision is not None
+    assert decision.refund_amount == Decimal("75.00")
+    assert state.refund_record is not None and state.refund_record.amount == Decimal("75.00")
+    assert decision.review is not None and decision.review.amount_edited is True
+
+
 def test_rejected_refund_applies_fallback(run, make_ticket):
     """A rejecting review skips the refund and applies the proposal's fallback action."""
     ticket = make_ticket(HEADPHONES)
@@ -137,8 +150,10 @@ def test_out_of_scope_ticket_escalates_without_policy_call(run, make_ticket):
 
 
 def test_invalid_router_output_escalates(run, make_ticket):
-    """Unparseable router output fails safe to escalation."""
-    state, _, policy_llm = run(make_ticket(HEADPHONES), ["garbage"])
+    """Router output that stays unparseable through all retries fails safe to escalation."""
+    state, router_llm, policy_llm = run(make_ticket(HEADPHONES), ["garbage"] * 3)
+
+    assert router_llm.remaining == 0  # 1 attempt + 2 retries
 
     assert state.router_result is None
     assert policy_llm.calls == []
@@ -148,8 +163,8 @@ def test_invalid_router_output_escalates(run, make_ticket):
 
 
 def test_invalid_policy_output_requires_approval(run, make_ticket):
-    """Unparseable policy output never auto-resolves: it goes to human review (G-UNKNOWN)."""
-    state, _, _ = run(make_ticket(HEADPHONES), [REFUND_ROUTE], ['{"eligibility": "maybe"}'])
+    """Policy output that stays invalid through all retries goes to human review (G-UNKNOWN)."""
+    state, _, _ = run(make_ticket(HEADPHONES), [REFUND_ROUTE], ['{"eligibility": "maybe"}'] * 3)
 
     assert state.proposal is None
     assert state.status == TicketStatus.AWAITING_APPROVAL

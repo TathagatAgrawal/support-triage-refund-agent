@@ -1,25 +1,25 @@
 """Typed loader for `config/llm.yaml`: providers, per-model rate limits, and role profiles (spec §6.5, §6.7).
 
-This module only parses and validates configuration. Enforcement of the rate limits and construction of
-adapters from a profile are implemented in M2 (`ratelimit.py`, `registry.py`).
+This module only parses and validates configuration. `ratelimit.py` enforces the limits and
+`registry.py` builds clients from a profile.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal, Self
+from typing import Any, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from triage.llm.base import GenerationParams
+from triage.llm.base import Capabilities, GenerationParams
 
 DEFAULT_CONFIG_PATH = Path("config/llm.yaml")
 CONFIG_PATH_ENV = "TRIAGE_LLM_CONFIG"
 PROFILE_ENV = "TRIAGE_LLM_PROFILE"
-DEFAULT_PROFILE = "dev"
+DEFAULT_PROFILE = "gemini-dev"
 
 
 class _Strict(BaseModel):
@@ -46,6 +46,14 @@ class ModelConfig(_Strict):
     """Settings for one model offered by a provider."""
 
     limits: RateLimits = Field(default_factory=RateLimits)
+    capabilities: Capabilities = Field(
+        default_factory=Capabilities,
+        description="What the model supports; defaults to none (schema-in-prompt + JSON extraction)",
+    )
+    extra_body: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Provider-specific request fields merged into every request (e.g. reasoning_effort)",
+    )
 
 
 class ProviderConfig(_Strict):
@@ -56,6 +64,7 @@ class ProviderConfig(_Strict):
     base_url_env: str | None = Field(default=None, description="Env var that overrides base_url if set")
     api_key_env: str | None = Field(default=None, description="Name of the env var holding the API key")
     quota_reset_timezone: str = "UTC"
+    timeout_s: float = Field(default=60.0, gt=0)
     models: dict[str, ModelConfig]
 
     @field_validator("quota_reset_timezone")
@@ -114,6 +123,13 @@ class RateLimitingConfig(_Strict):
 
     state_path: Path = Path(".cache/llm_quota.sqlite3")
     safety_margin: float = Field(default=0.9, gt=0, le=1)
+    max_retries: int = Field(default=3, ge=0, description="Retries on 429 / transient provider errors")
+    backoff_base_s: float = Field(
+        default=2.0, gt=0, description="Exponential backoff base when no Retry-After"
+    )
+    max_backoff_s: float = Field(
+        default=60.0, gt=0, description="Longer provider waits fail as quota exhausted"
+    )
 
 
 class StructuredOutputConfig(_Strict):
@@ -148,9 +164,14 @@ class LLMConfig(_Strict):
                     )
         return self
 
+    @staticmethod
+    def resolve_profile_name(name: str | None = None) -> str:
+        """Return `name`, else TRIAGE_LLM_PROFILE, else the default profile name."""
+        return name or os.environ.get(PROFILE_ENV) or DEFAULT_PROFILE
+
     def profile(self, name: str | None = None) -> ProfileConfig:
         """Return the named profile, else the one in TRIAGE_LLM_PROFILE, else the default."""
-        name = name or os.environ.get(PROFILE_ENV) or DEFAULT_PROFILE
+        name = self.resolve_profile_name(name)
         try:
             return self.profiles[name]
         except KeyError:
@@ -158,7 +179,11 @@ class LLMConfig(_Strict):
 
     def limits_for(self, role: RoleConfig) -> RateLimits:
         """Return the rate limits that apply to a role's provider/model."""
-        return self.providers[role.provider].models[role.model].limits
+        return self.model_for(role).limits
+
+    def model_for(self, role: RoleConfig) -> ModelConfig:
+        """Return the model settings for a role's provider/model."""
+        return self.providers[role.provider].models[role.model]
 
 
 def load_llm_config(path: str | Path | None = None) -> LLMConfig:

@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from triage import tools
-from triage.llm import LLMClient, Message
-from triage.llm.structured import generate_structured
+from triage.llm import GenerationParams, LLMClient, Message
+from triage.llm.structured import DEFAULT_MAX_RETRIES, generate_structured
 from triage.state import (
     Action,
     CustomerInfo,
@@ -76,6 +76,9 @@ def assess(
     router_result: RouterResult,
     facts: PrefetchedFacts,
     as_of: date,
+    *,
+    params: GenerationParams | None = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> PolicyProposal:
     """Ask the model for a `PolicyProposal` over the given facts (raises `LLMOutputError` on bad output)."""
     messages = [
@@ -89,4 +92,4 @@ def assess(
             ),
         ),
     ]
-    return generate_structured(llm, messages, PolicyProposal)
+    return generate_structured(llm, messages, PolicyProposal, params=params, max_retries=max_retries)

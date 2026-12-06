@@ -16,7 +16,9 @@ from langgraph.graph.state import CompiledStateGraph
 
 from triage import finalizer, guardrails, refunds
 from triage.agents import order_policy, router
-from triage.llm import LLMClient, LLMOutputError
+from triage.llm import GenerationParams, LLMClient, LLMOutputError
+from triage.llm.registry import build_role_clients
+from triage.llm.structured import DEFAULT_MAX_RETRIES
 from triage.state import (
     Action,
     GuardrailOutcome,
@@ -36,6 +38,22 @@ class Deps:
     conn: sqlite3.Connection
     router_llm: LLMClient
     policy_llm: LLMClient
+    router_params: GenerationParams | None = None
+    policy_params: GenerationParams | None = None
+    max_output_retries: int = DEFAULT_MAX_RETRIES
+
+    @classmethod
+    def from_profile(cls, conn: sqlite3.Connection, profile: str | None = None) -> Deps:
+        """Build dependencies with real, rate-limited clients for an LLM profile from `config/llm.yaml`."""
+        clients = build_role_clients(profile)
+        return cls(
+            conn=conn,
+            router_llm=clients.router,
+            policy_llm=clients.policy,
+            router_params=clients.router_role.params,
+            policy_params=clients.policy_role.params,
+            max_output_retries=clients.max_output_retries,
+        )
 
 
 # --------------------------------------------------------------------------- nodes
@@ -47,7 +65,12 @@ def _router_node(deps: Deps):
     def node(state: TicketState) -> Update:
         """Run the Router Agent."""
         try:
-            result = router.route(deps.router_llm, state.customer_message)
+            result = router.route(
+                deps.router_llm,
+                state.customer_message,
+                params=deps.router_params,
+                max_retries=deps.max_output_retries,
+            )
         except LLMOutputError:
             result = None
         return {"router_result": result, "status": TicketStatus.ROUTED}
@@ -69,6 +92,8 @@ def _order_policy_node(deps: Deps):
                 state.router_result,
                 facts,
                 state.submitted_on,
+                params=deps.policy_params,
+                max_retries=deps.max_output_retries,
             )
         except LLMOutputError:
             proposal = None  # guardrail treats a missing proposal as G-UNKNOWN → human review

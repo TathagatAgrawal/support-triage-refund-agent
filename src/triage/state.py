@@ -209,6 +209,9 @@ class Review(BaseModel):
 
     decision: ReviewDecision
     override_action: Action | None = None
+    approved_amount: Decimal | None = Field(
+        default=None, description="Reviewer-edited refund amount; None = use the proposed amount"
+    )
     reviewer: str
     note: str = ""
     reviewed_at: datetime | None = None
@@ -231,6 +234,7 @@ class ReviewSummary(BaseModel):
     decision: ReviewDecision
     reviewer: str
     override_applied: bool
+    amount_edited: bool = False
 
 
 class FinalDecision(BaseModel):
