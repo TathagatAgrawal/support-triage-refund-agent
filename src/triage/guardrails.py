@@ -19,6 +19,8 @@ from triage.state import (
     GuardrailOutcome,
     OrderInfo,
     PolicyProposal,
+    ProblemType,
+    ReasonCode,
     TicketState,
 )
 from triage.workflow_config import GuardrailConfig
@@ -29,6 +31,15 @@ AUTO_OK = GuardrailOutcome.AUTO_OK
 
 _SEVERITY = {AUTO_OK: 0, NEEDS_APPROVAL: 1, BLOCKED: 2}
 _COMPENSATION = {Action.REPLACEMENT, Action.STORE_CREDIT}
+
+# Reason codes that agree with what the customer picked in the help form. "Something else" agrees
+# with none: the reason then comes from free text only, so a person checks it.
+_FORM_REASONS: dict[ProblemType, set[ReasonCode]] = {
+    ProblemType.DAMAGED_OR_DEFECTIVE: {ReasonCode.DEFECTIVE_IN_WINDOW},
+    ProblemType.NOT_WANTED: {ReasonCode.CHANGED_MIND_IN_WINDOW},
+    ProblemType.WRONG_ITEM: {ReasonCode.DEFECTIVE_IN_WINDOW, ReasonCode.CHANGED_MIND_IN_WINDOW},
+    ProblemType.OTHER: set(),
+}
 
 Triggered = list[tuple[str, GuardrailOutcome]]
 
@@ -96,6 +107,12 @@ def _refund_rules(
     signals = set(state.router_result.risk_signals) if state.router_result else set()
     if signals & set(config.risk_signals_requiring_review):
         triggered.append(("G-RISK-SIGNAL", NEEDS_APPROVAL))
+
+    if proposal.reason_code not in config.auto_refund_reasons:
+        triggered.append(("G-REASON", NEEDS_APPROVAL))
+    problem = state.preferences.problem if state.preferences else None
+    if problem is not None and proposal.reason_code not in _FORM_REASONS[problem]:
+        triggered.append(("G-FORM-MISMATCH", NEEDS_APPROVAL))
     return triggered
 
 

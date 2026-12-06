@@ -50,8 +50,14 @@ DEFAULT_MAX_TOOL_STEPS = 4
 NO_MESSAGE = "(no message; see customer_preferences)"
 
 PROPOSAL_PROMPT = f"""You are the order-and-policy step of a customer-support workflow.
-Using ONLY the order, customer, and policy facts provided, decide eligibility and propose a
-resolution.
+Using ONLY the order and policy facts provided, decide eligibility and propose a resolution.
+First decide WHY the customer wants to return the item, from the ticket text and any form choices:
+- it arrived defective or damaged, or developed a fault under normal use -> defective_in_window
+- it is unused and in its original condition, and they no longer want it -> changed_mind_in_window
+- they (or someone else) damaged it after delivery: dropped, spilled on, tore, misused ->
+  customer_damage. This is not covered (cite COND-01): eligibility "ineligible", primary_action
+  "explain_policy", no refund, whatever the return window says.
+Being within the return window does not by itself make a request eligible.
 Respond with JSON only, matching the requested schema.
 
 - eligibility: one of {[e.value for e in Eligibility]}

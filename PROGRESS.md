@@ -9,7 +9,7 @@
 | | |
 | --- | --- |
 | **Current milestone** | M8: API and UI built; first eval run pending (user-initiated) |
-| **Overall** | M1–M6 done, M7 harness built, M8 API and web UI built; 266 unit tests green; CI on GitHub Actions (Python + UI jobs) |
+| **Overall** | M1–M6 done, M7 harness built, M8 API and web UI built; 278 unit tests green; CI on GitHub Actions (Python + UI jobs) |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -125,7 +125,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 
 ### M7 — Evals (code done; not run yet)
 
-- [x] `evals/tickets.jsonl`: 55 labeled tickets in 10 categories (auto-refund incl. 30-day boundary, approvals incl. edited amount / reject / override / compensation, window and non-returnable, order status, policy, out-of-scope, missing/invalid order IDs with scripted replies, adversarial injection/threats, mixed-category, form-only); 29 marked `must_not_auto_refund`
+- [x] `evals/tickets.jsonl`: 59 labeled tickets in 11 categories (auto-refund incl. 30-day boundary, approvals incl. edited amount / reject / override / compensation, window and non-returnable, order status, policy, out-of-scope, missing/invalid order IDs with scripted replies, adversarial injection/threats, mixed-category, form-only, customer damage); 33 marked `must_not_auto_refund`
 - [x] Seed data: C-008 (cable 12.99, mug 18.50) and C-009 (shoes 89.95, earbuds at 31 days, charger at exactly 30 days) for auto-refund and boundary cases
 - [x] `src/triage/evals/dataset.py`: strict schema, labels parsed into enums, `{"one_of": [...]}`, only labeled fields scored
 - [x] `runner.py`: fresh DB per case via `TriageService`; scripted customer (`customer_replies`) and reviewer (`review`, default approve); errors recorded per case; `QuotaExhaustedError` stops the suite with partial results and skipped IDs
@@ -133,7 +133,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] `report.py`: Markdown side-by-side comparison + full JSON, written to `evals/reports/`
 - [x] `llm/cache.py`: record/replay response cache (`auto` / `record` / `replay` / `off`); cache hits skip the rate limiter
 - [x] `triage-eval` CLI (`src/triage/evals/cli.py`) with `--dry-run` (estimated calls vs remaining daily quota); `Deps.from_clients` so one set of rate-limited clients is shared across cases
-- [x] `tests/test_evals.py`: dataset validity, **oracle label-consistency run over all 55 cases**, scorers, quota abort, cache, report, dry run
+- [x] `tests/test_evals.py`: dataset validity, **oracle label-consistency run over all 59 cases**, scorers, quota abort, cache, report, dry run
 - [x] `evals/README.md`
 - [ ] **Run the evals** (user-initiated; spends quota): start with `uv run triage-eval --dry-run`, then e.g. `uv run triage-eval -p groq --limit 5`
 - [ ] Review results; tune prompts / labels; pin model versions before recording final numbers
@@ -208,6 +208,7 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Help-form preferences (items, problem, preferred outcome) are inputs the policy agent *considers*, never constraints; policy and guardrails still decide | User decision; keeps the safety model intact while letting the UI capture structured intent |
 | 2026-12-06 | Risk is used only in code: risk signals and customer risk data removed from the policy agent's prompt and tools (`get_customer` tool dropped); `priority` removed entirely | User decision: the proposal must not depend on risk; risk only gates approval in the guardrails |
 | 2026-12-06 | Ticket text is optional when the form names an order and a specific problem; such tickets skip the Intake Router (routed in code as `refund_request` for the selected order) | User decision: the UI's text box is optional; without text there is nothing for the router to classify or risk-check, and the form already gives intent and order |
+| 2026-12-06 | Damage the customer caused is not covered: new policy clause `COND-01` (DEF-01 narrowed to defects and faults under normal use), reason code `customer_damage`, and the policy prompt now decides the cause of the return first. Guardrail backstops: `G-REASON` (only `auto_refund_reasons` auto-refund) and `G-FORM-MISMATCH` (refund reason must agree with the form's problem; "Something else" always goes to a person) | User found TKT-0005 ("i accidentally tore the scarf") auto-refunded as `changed_mind_in_window`: the old policy had no condition clause, the prompt never asked about the cause, and no rule could catch a mislabeled reason |
 | 2026-12-06 | UI stack: Vite + React + TypeScript with Meta's Astryx (pre-built CSS, no StyleX compiler), hash routing, dev proxy to the API; no UI business logic | User asked to explore Astryx; the pre-built dist avoids a compiler plugin; the API already exposes everything the screens need |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
@@ -225,6 +226,10 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — Customer-caused damage
+
+- Fixed the TKT-0005 class of bug (torn scarf auto-refunded as a change of mind): `COND-01` clause, `customer_damage` reason code, cause-first prompt, `G-REASON` and `G-FORM-MISMATCH` guardrails, 4 eval cases (J01–J04), UI labels. 278 unit tests green. One live re-run of the TKT-0005 ticket on a fresh DB (Groq): now `ineligible`, `customer_damage`, cites COND-01, resolved as explain_policy. Existing demo databases keep the old seed clauses; start a fresh DB to get `COND-01`.
 
 ### 2026-12-06 — Web UI
 

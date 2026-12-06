@@ -60,6 +60,7 @@ class ReasonCode(StrEnum):
 
     DEFECTIVE_IN_WINDOW = "defective_in_window"
     CHANGED_MIND_IN_WINDOW = "changed_mind_in_window"
+    CUSTOMER_DAMAGE = "customer_damage"
     OUTSIDE_WINDOW = "outside_window"
     NON_RETURNABLE = "non_returnable"
     NOT_DELIVERED = "not_delivered"

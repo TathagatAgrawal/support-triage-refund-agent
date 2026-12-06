@@ -86,6 +86,7 @@ export const RESOLUTION_LABELS: Record<Resolution, string> = {
 export const REASON_LABELS: Record<string, string> = {
   defective_in_window: 'Defective, within window',
   changed_mind_in_window: 'Changed mind, within window',
+  customer_damage: 'Damaged after delivery (not covered)',
   outside_window: 'Outside the return window',
   non_returnable: 'Non-returnable item',
   not_delivered: 'Not delivered yet',
@@ -113,6 +114,8 @@ export const RULES: Record<string, { title: string; detail: string }> = {
   'G-REPEAT': { title: 'Repeat refunds', detail: 'The customer had several refunds recently.' },
   'G-RISK-SIGNAL': { title: 'Risk in the message', detail: 'The message contains a possible prompt injection, a chargeback threat, or a legal threat.' },
   'G-UNKNOWN': { title: 'Eligibility unknown', detail: 'The agent could not tell whether the request is eligible.' },
+  'G-REASON': { title: 'Reason not auto-refundable', detail: 'The refund reason is not one that may complete automatically (for example damage after delivery).' },
+  'G-FORM-MISMATCH': { title: "Reason doesn't match the form", detail: 'The refund reason disagrees with the problem the customer picked, or they picked "Something else".' },
   'G-COMPENSATION': { title: 'Replacement or credit', detail: 'Costs money but has no amount to check automatically.' },
   'G-ORDER-MISMATCH': { title: 'Order mismatch', detail: 'The order does not belong to this customer.' },
   'G-ITEM-MISMATCH': { title: 'Item mismatch', detail: 'The proposal names items that are not on the order.' },

@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from triage.state import RiskSignal
+from triage.state import ReasonCode, RiskSignal
 
 DEFAULT_WORKFLOW_CONFIG_PATH = Path("config/workflow.yaml")
 WORKFLOW_CONFIG_ENV = "TRIAGE_WORKFLOW_CONFIG"
@@ -39,6 +39,13 @@ class GuardrailConfig(_Strict):
             RiskSignal.CHARGEBACK_THREAT,
             RiskSignal.LEGAL_THREAT,
         ]
+    )
+    auto_refund_reasons: list[ReasonCode] = Field(
+        default_factory=lambda: [
+            ReasonCode.DEFECTIVE_IN_WINDOW,
+            ReasonCode.CHANGED_MIND_IN_WINDOW,
+        ],
+        description="Reason codes a refund may have and still complete without review",
     )
 
 

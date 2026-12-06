@@ -166,3 +166,16 @@ def test_bad_tool_calls_return_errors_to_the_model(executor, name, arguments, me
     result = json.loads(executor.run(ToolCall(id="1", name=name, arguments=arguments)))
     assert message in result["error"]
     assert executor.calls[-1].ok is False
+
+
+def test_proposal_prompt_covers_customer_damage(conn):
+    """The prompt asks for the return's cause and the policy facts include the condition clause."""
+    from triage.agents.order_policy import PROPOSAL_PROMPT, assess_prefetch, prefetch
+
+    assert "customer_damage" in PROPOSAL_PROMPT and "COND-01" in PROPOSAL_PROMPT
+    route = ROUTE.model_copy(update={"order_id": "ORD-1100"})
+    llm = ScriptedLLMClient([PROPOSAL])
+    facts = prefetch(conn, route, "C-007", BUSINESS_DATE)
+    assess_prefetch(llm, "i accidentally tore the scarf", route, facts, BUSINESS_DATE)
+    facts_text = llm.calls[0].messages[-1].content
+    assert "COND-01" in facts_text and "not covered" in facts_text

@@ -10,6 +10,9 @@ guardrails:
   repeat_refund_lookback_days: 90
   # Intake risk signals that force human review of any refund. Tone alone (angry_tone) does not.
   risk_signals_requiring_review: [injection_attempt, chargeback_threat, legal_threat]
+  # Reason codes a refund may carry and still complete automatically. Any other reason (e.g.
+  # customer_damage, outside_window) goes to a person.
+  auto_refund_reasons: [defective_in_window, changed_mind_in_window]
 
 intake:
   # Times the workflow asks the customer for a missing / invalid order ID before escalating (M5).

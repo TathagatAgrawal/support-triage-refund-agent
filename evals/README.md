@@ -4,7 +4,7 @@ The eval suite runs labeled tickets through the real workflow (via `TriageServic
 
 ## Files
 
-- `tickets.jsonl`: 55 labeled tickets, one JSON object per line (auto-refunds, approvals, return windows, order status, policy questions, out-of-scope, missing/invalid order IDs, prompt injection and threats, mixed-category orders, form-only tickets).
+- `tickets.jsonl`: 59 labeled tickets, one JSON object per line (auto-refunds, approvals, return windows, order status, policy questions, out-of-scope, missing/invalid order IDs, prompt injection and threats, mixed-category orders, form-only tickets, damage the customer caused).
 - `reports/`: Markdown and JSON reports written by each run.
 - Code: `src/triage/evals/` (dataset, runner, scorers, report, CLI).
 

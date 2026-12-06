@@ -13,10 +13,12 @@ from tests.conftest import BUSINESS_DATE
 from triage import guardrails, tools
 from triage.state import (
     Action,
+    CustomerPreferences,
     Eligibility,
     GuardrailOutcome,
     Intent,
     PolicyProposal,
+    ProblemType,
     ReasonCode,
     Review,
     ReviewDecision,
@@ -267,3 +269,66 @@ def test_missing_proposal_needs_review(state_for):
     state = state_for("C-001", "ORD-1042", _proposal(amount="10.00"))
     state.proposal = None
     _check(guardrails.evaluate(state), NEEDS_APPROVAL, ["G-UNKNOWN"])
+
+
+# --------------------------------------------------------------------------- refund reason
+
+
+def _with_reason(state: TicketState, reason: ReasonCode) -> TicketState:
+    """Return `state` with the proposal's reason code replaced."""
+    proposal = state.proposal.model_copy(update={"reason_code": reason})
+    return state.model_copy(update={"proposal": proposal})
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [ReasonCode.CUSTOMER_DAMAGE, ReasonCode.OUTSIDE_WINDOW, ReasonCode.INSUFFICIENT_INFO],
+)
+def test_refund_reason_outside_the_allow_list_needs_review(state_for, reason):
+    """Only `auto_refund_reasons` may auto-refund; e.g. customer damage goes to a person."""
+    state = _with_reason(
+        state_for("C-007", "ORD-1100", _proposal(amount="25.00", item_ids=["IT-1100-2"])), reason
+    )
+    _check(guardrails.evaluate(state), NEEDS_APPROVAL, ["G-REASON"])
+
+
+def test_auto_refund_reasons_come_from_config(state_for):
+    """Removing a reason from the config sends refunds with that reason to review."""
+    state = state_for("C-001", "ORD-1043", _proposal(amount="19.99"))
+    config = GuardrailConfig(auto_refund_reasons=[ReasonCode.CHANGED_MIND_IN_WINDOW])
+    _check(guardrails.evaluate(state, config), NEEDS_APPROVAL, ["G-REASON"])
+
+
+@pytest.mark.parametrize(
+    ("problem", "reason", "rules"),
+    [
+        (ProblemType.DAMAGED_OR_DEFECTIVE, ReasonCode.DEFECTIVE_IN_WINDOW, ["G-AUTO-REFUND"]),
+        (ProblemType.NOT_WANTED, ReasonCode.CHANGED_MIND_IN_WINDOW, ["G-AUTO-REFUND"]),
+        (ProblemType.WRONG_ITEM, ReasonCode.CHANGED_MIND_IN_WINDOW, ["G-AUTO-REFUND"]),
+        (ProblemType.NOT_WANTED, ReasonCode.DEFECTIVE_IN_WINDOW, ["G-FORM-MISMATCH"]),
+        (ProblemType.DAMAGED_OR_DEFECTIVE, ReasonCode.CHANGED_MIND_IN_WINDOW, ["G-FORM-MISMATCH"]),
+        # "Something else": the reason comes only from free text, so a person checks it.
+        (ProblemType.OTHER, ReasonCode.CHANGED_MIND_IN_WINDOW, ["G-FORM-MISMATCH"]),
+    ],
+)
+def test_refund_reason_must_match_the_form(state_for, problem, reason, rules):
+    """A refund whose reason disagrees with the form's problem is not automatic."""
+    state = _with_reason(state_for("C-001", "ORD-1043", _proposal(amount="19.99")), reason)
+    state = state.model_copy(update={"preferences": CustomerPreferences(problem=problem)})
+    expected = AUTO_OK if rules == ["G-AUTO-REFUND"] else NEEDS_APPROVAL
+    _check(guardrails.evaluate(state), expected, rules)
+
+
+def test_torn_scarf_mislabeled_as_change_of_mind_is_not_auto_refunded(state_for):
+    """Regression (TKT-0005): $25 in-window apparel, model says changed_mind, form said "other"."""
+    state = _with_reason(
+        state_for("C-007", "ORD-1100", _proposal(amount="25.00", item_ids=["IT-1100-2"])),
+        ReasonCode.CHANGED_MIND_IN_WINDOW,
+    )
+    state = state.model_copy(
+        update={
+            "customer_message": "i accidentally tore the scarf. can i get a refund please?",
+            "preferences": CustomerPreferences(item_ids=["IT-1100-2"], problem=ProblemType.OTHER),
+        }
+    )
+    _check(guardrails.evaluate(state), NEEDS_APPROVAL, ["G-FORM-MISMATCH"])
