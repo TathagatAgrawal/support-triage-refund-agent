@@ -1,0 +1,273 @@
+"""Typed schemas shared by every node: enums, agent outputs, tool snapshots, and the ticket state."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# --------------------------------------------------------------------------- enums
+
+
+class Intent(StrEnum):
+    """Ticket intent as classified by the Router Agent."""
+
+    REFUND_REQUEST = "refund_request"
+    ORDER_STATUS = "order_status"
+    POLICY_QUESTION = "policy_question"
+    OTHER = "other"
+
+
+class Priority(StrEnum):
+    """Ticket priority as set by the Router Agent."""
+
+    LOW = "low"
+    NORMAL = "normal"
+    HIGH = "high"
+
+
+class RiskSignal(StrEnum):
+    """Risk signals the Router Agent may detect in the ticket text."""
+
+    ANGRY_TONE = "angry_tone"
+    CHARGEBACK_THREAT = "chargeback_threat"
+    LEGAL_THREAT = "legal_threat"
+    INJECTION_ATTEMPT = "injection_attempt"
+
+
+class Eligibility(StrEnum):
+    """Return/refund eligibility as assessed by the Order & Policy Agent."""
+
+    ELIGIBLE = "eligible"
+    INELIGIBLE = "ineligible"
+    EXCEPTION_NEEDED = "exception_needed"
+    UNKNOWN = "unknown"
+
+
+class Action(StrEnum):
+    """Actions the Order & Policy Agent can propose or a reviewer can override with."""
+
+    REFUND = "refund"
+    REPLACEMENT = "replacement"
+    STORE_CREDIT = "store_credit"
+    EXPLAIN_POLICY = "explain_policy"
+    ORDER_STATUS_UPDATE = "order_status_update"
+    NONE = "none"
+
+
+class ReasonCode(StrEnum):
+    """Machine-checkable reason behind a proposal and final decision."""
+
+    DEFECTIVE_IN_WINDOW = "defective_in_window"
+    CHANGED_MIND_IN_WINDOW = "changed_mind_in_window"
+    OUTSIDE_WINDOW = "outside_window"
+    NON_RETURNABLE = "non_returnable"
+    NOT_DELIVERED = "not_delivered"
+    ORDER_STATUS_INQUIRY = "order_status_inquiry"
+    POLICY_INQUIRY = "policy_inquiry"
+    ORDER_NOT_FOUND = "order_not_found"
+    INSUFFICIENT_INFO = "insufficient_info"
+    OUT_OF_SCOPE = "out_of_scope"
+
+
+class GuardrailOutcome(StrEnum):
+    """Outcome of the deterministic guardrail check, in increasing order of severity."""
+
+    AUTO_OK = "auto_ok"
+    NEEDS_APPROVAL = "needs_approval"
+    BLOCKED = "blocked"
+
+
+class ReviewDecision(StrEnum):
+    """A human reviewer's decision on a paused ticket."""
+
+    APPROVE = "approve"
+    REJECT = "reject"
+
+
+class Resolution(StrEnum):
+    """Final resolution recorded in the FinalDecision."""
+
+    REFUND = "refund"
+    REPLACEMENT = "replacement"
+    STORE_CREDIT = "store_credit"
+    EXPLAIN_POLICY = "explain_policy"
+    ORDER_STATUS_UPDATE = "order_status_update"
+    ESCALATE = "escalate"
+    NO_ACTION = "no_action"
+
+
+class TicketStatus(StrEnum):
+    """Lifecycle status of a ticket (spec §7)."""
+
+    RECEIVED = "received"
+    ROUTED = "routed"
+    ASSESSED = "assessed"
+    GUARDRAIL_CHECKED = "guardrail_checked"
+    AWAITING_APPROVAL = "awaiting_approval"
+    REFUNDING = "refunding"
+    FINALIZING = "finalizing"
+    RESOLVED = "resolved"
+
+
+# --------------------------------------------------------------------------- tool snapshots
+
+
+class OrderItem(BaseModel):
+    """One line item of an order."""
+
+    item_id: str
+    sku: str
+    name: str
+    category: str
+    price: Decimal
+
+
+class OrderInfo(BaseModel):
+    """Snapshot of an order as returned by `get_order`."""
+
+    order_id: str
+    customer_id: str
+    ordered_at: date
+    delivered_at: date | None
+    status: Literal["processing", "shipped", "delivered", "cancelled"]
+    items: list[OrderItem]
+
+    @property
+    def total(self) -> Decimal:
+        """Return the sum of all line-item prices."""
+        return sum((item.price for item in self.items), Decimal("0"))
+
+
+class CustomerInfo(BaseModel):
+    """Snapshot of a customer as returned by `get_customer`."""
+
+    customer_id: str
+    name: str
+    created_at: date
+    high_risk: bool
+    refunds_last_90_days: int
+
+
+class PolicyClause(BaseModel):
+    """One clause of the return policy."""
+
+    clause_id: str
+    category: str | None = Field(description="Product category the clause applies to; None = all")
+    title: str
+    text: str
+    return_window_days: int | None
+    returnable: bool
+
+
+class ReturnPolicy(BaseModel):
+    """Policy clauses applicable to a category, as returned by `get_return_policy`."""
+
+    category: str | None
+    clauses: list[PolicyClause]
+
+
+# --------------------------------------------------------------------------- agent outputs
+
+
+class RouterResult(BaseModel):
+    """Structured output of the Router Agent (spec §5.1)."""
+
+    intent: Intent
+    priority: Priority
+    risk_signals: list[RiskSignal] = Field(default_factory=list)
+    order_id: str | None = None
+
+
+class PolicyProposal(BaseModel):
+    """Structured eligibility decision and proposed resolution from the Order & Policy Agent (spec §5.2)."""
+
+    eligibility: Eligibility
+    primary_action: Action
+    proposed_amount: Decimal | None = None
+    fallback_action: Action
+    reason_code: ReasonCode
+    policy_citations: list[str] = Field(default_factory=list)
+    rationale: str = Field(description="Free text for human reviewers only; never scored or acted on")
+
+
+# --------------------------------------------------------------------------- deterministic node outputs
+
+
+class GuardrailDecision(BaseModel):
+    """Output of the deterministic guardrail engine (spec §8)."""
+
+    outcome: GuardrailOutcome
+    triggered_rules: list[str] = Field(default_factory=list)
+
+
+class Review(BaseModel):
+    """A human reviewer's decision on a paused ticket (spec §9.2)."""
+
+    decision: ReviewDecision
+    override_action: Action | None = None
+    reviewer: str
+    note: str = ""
+    reviewed_at: datetime | None = None
+
+
+class RefundRecord(BaseModel):
+    """A refund ledger entry produced by the Refund Executor (spec §9.3)."""
+
+    refund_id: str
+    idempotency_key: str
+    order_id: str
+    ticket_id: str
+    amount: Decimal
+    approved_by: str
+
+
+class ReviewSummary(BaseModel):
+    """Compact review information embedded in the FinalDecision."""
+
+    decision: ReviewDecision
+    reviewer: str
+    override_applied: bool
+
+
+class FinalDecision(BaseModel):
+    """Structured, machine-checkable outcome of a ticket (spec §10)."""
+
+    ticket_id: str
+    intent: Intent | None = Field(description="None if routing itself failed")
+    resolution: Resolution
+    reason_code: ReasonCode
+    refund_amount: Decimal | None = None
+    refund_id: str | None = None
+    guardrail_outcome: GuardrailOutcome | None = None
+    triggered_rules: list[str] = Field(default_factory=list)
+    review: ReviewSummary | None = None
+    policy_citations: list[str] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- ticket state
+
+
+class TicketState(BaseModel):
+    """The single typed state object that flows through the workflow graph (spec §7)."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    ticket_id: str
+    customer_id: str
+    customer_message: str
+    submitted_on: date = Field(description="Business date of submission; return windows are computed from it")
+
+    router_result: RouterResult | None = None
+    order: OrderInfo | None = None
+    customer: CustomerInfo | None = None
+    policy: ReturnPolicy | None = None
+    proposal: PolicyProposal | None = None
+    guardrail_decision: GuardrailDecision | None = None
+    review: Review | None = None
+    refund_record: RefundRecord | None = None
+    final_decision: FinalDecision | None = None
+    status: TicketStatus = TicketStatus.RECEIVED
