@@ -31,7 +31,8 @@ Respond with JSON only, matching the requested schema.
 - eligibility: one of {[e.value for e in Eligibility]}
 - primary_action / fallback_action: one of {[a.value for a in Action]}
   (fallback_action is applied if a human reviewer rejects the primary action)
-- proposed_amount: refund amount as a decimal string, only when primary_action is "refund"
+- proposed_amount: REQUIRED when primary_action is "refund": the amount to refund as a decimal
+  string (normally the price of the affected item(s)); null for every other action
 - reason_code: one of {[r.value for r in ReasonCode]}
 - policy_citations: clause IDs you relied on, e.g. ["RET-30D", "DEF-01"]
 - rationale: one or two sentences for the human reviewer

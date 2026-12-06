@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # --------------------------------------------------------------------------- enums
 
@@ -192,6 +192,21 @@ class PolicyProposal(BaseModel):
     reason_code: ReasonCode
     policy_citations: list[str] = Field(default_factory=list)
     rationale: str = Field(description="Free text for human reviewers only; never scored or acted on")
+
+    @model_validator(mode="after")
+    def _refund_needs_positive_amount(self) -> Self:
+        """Require a positive `proposed_amount` whenever the primary action is a refund.
+
+        Invalid proposals fail validation, so the structured-output engine re-asks the model with the error.
+        """
+        if self.primary_action == Action.REFUND and (
+            self.proposed_amount is None or self.proposed_amount <= 0
+        ):
+            raise ValueError(
+                "proposed_amount is required and must be > 0 when primary_action is 'refund' "
+                "(use the price of the item(s) being refunded)"
+            )
+        return self
 
 
 # --------------------------------------------------------------------------- deterministic node outputs

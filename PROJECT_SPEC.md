@@ -407,7 +407,7 @@ The guardrail engine is a pure function: `evaluate(state) -> GuardrailDecision`.
 
 | Rule ID | Condition | Outcome |
 | --- | --- | --- |
-| `G-AMOUNT-CAP` | Refund amount ≤ 0 or > order total (LLM over-proposed) | **blocked** |
+| `G-AMOUNT-CAP` | Refund amount missing, ≤ 0, or > order total (LLM over- or under-specified). `PolicyProposal` validation also rejects a refund with no positive amount, so the model is re-asked first | **blocked** |
 | `G-ORDER-MISMATCH` | Order not found, or doesn't belong to the ticket's customer (defense in depth; the order check normally catches this first) | **blocked** |
 | `G-THRESHOLD` | Refund amount > `auto_refund_limit` (config, default `$50`) | **needs_approval** |
 | `G-WINDOW` | Refund proposed but eligibility ≠ `eligible` (e.g. `exception_needed` outside the window) | **needs_approval** |

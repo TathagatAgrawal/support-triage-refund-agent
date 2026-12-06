@@ -32,6 +32,20 @@ PROFILES = ["gemini-dev", "groq"]
 BUSINESS_DATE = date(2026, 12, 1)  # reference date of the seed data (see seed.sql)
 
 
+def _print_state(profile: str, state: TicketState) -> None:
+    """Print what each stage produced (visible with `pytest -s`)."""
+    sections = {
+        "router_result": state.router_result,
+        "proposal": state.proposal,
+        "guardrail_decision": state.guardrail_decision,
+        "final_decision": state.final_decision,
+    }
+    print(f"\n===== {profile}: {state.ticket_id} → status={state.status.value} =====")
+    for name, value in sections.items():
+        rendered = value.model_dump_json(indent=2) if value is not None else "null"
+        print(f"--- {name} ---\n{rendered}")
+
+
 def _require_key(profile: str) -> None:
     """Skip the test unless every provider used by `profile` has its API key set."""
     load_env()
@@ -71,6 +85,7 @@ def test_full_graph_pauses_refund_for_approval(profile):
         submitted_on=BUSINESS_DATE,
     )
     state = run_ticket(graph, ticket)
+    _print_state(profile, state)
 
     assert state.router_result is not None, "router output never validated"
     assert state.proposal is not None, "policy output never validated"

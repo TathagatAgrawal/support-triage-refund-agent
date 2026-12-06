@@ -8,9 +8,9 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M2 — LLM layer: code complete, **live verification against Gemini/Groq pending** (needs user's API keys) |
-| **Overall** | M1 done; M2 implemented (adapter, rate limiter, structured output, registry); 76 unit tests green, 6 live tests skip without keys; CI on GitHub Actions |
-| **Blockers** | Live M2 verification needs `GEMINI_API_KEY` and `GROQ_API_KEY` in `.env` |
+| **Current milestone** | M3 — Agents (next) |
+| **Overall** | M1 and M2 done and verified live on Gemini and Groq; 85 unit tests green; CI on GitHub Actions |
+| **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
 
@@ -18,11 +18,10 @@
 
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
-1. **User:** create `.env` from `.env.example` with `GEMINI_API_KEY` and `GROQ_API_KEY`; check model IDs and free-tier limits (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
-2. Run `uv run pytest -m live -v` (about 4-8 requests per profile). Fix whatever real providers reject. Likely suspects: `supports_json_schema` (set to `false` if the provider rejects our schema), `extra_body.reasoning_effort`, and `max_tokens` too small for reasoning models (shows up as `finish_reason=length`). Record findings in the Session Log.
-3. Start M3: `agentic` tool mode for the Order & Policy agent, an intake prompt that also extracts order IDs from customer replies, and audit logging of every LLM call using `generate_structured_result` (attempts, usage, latency).
-4. Then M4: full guardrails incl. `G-AUTO-REFUND` / `G-RISK-SIGNAL` from `config/workflow.yaml`, and route `auto_ok` refunds to the Refund Executor in `graph.py`.
-5. Later: Ollama (`dev` profile) and OpenRouter live checks.
+1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
+2. Start M3: `agentic` tool mode for the Order & Policy agent using native tool calling (confirmed working on Gemini and Groq; switch the `gemini-dev`, `gemini`, and `groq` policy roles from `prefetch` to `agentic` once implemented; keep `prefetch` for models without tool support), an intake prompt that also extracts order IDs from customer replies, and audit logging of every LLM call using `generate_structured_result` (attempts, usage, latency).
+3. Then M4: full guardrails incl. `G-AUTO-REFUND` / `G-RISK-SIGNAL` from `config/workflow.yaml`, and route `auto_ok` refunds to the Refund Executor in `graph.py`.
+4. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
 
@@ -73,7 +72,9 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] Config: per-model `capabilities` and `extra_body`, provider `timeout_s`, retry settings; default profile `gemini-dev`
 - [x] Unit tests (mocked HTTP / fake clock, no network): `test_openai_compatible.py`, `test_ratelimit.py`, `test_structured_output.py`, `test_registry.py`
 - [x] Live smoke tests `tests/live/test_live_providers.py` (`-m live`, excluded by default and in CI; skip without keys): router, full graph, tool-call round trip for `gemini-dev` and `groq`
-- [ ] **Run live smoke tests for `gemini-dev` and `groq` and fix provider quirks** (needs keys)
+- [x] Live check 2026-12-06: native tool calling (`tools` / `tool_choice: auto`) and JSON-schema structured output (Router) both pass first try on `gemini-flash-lite-latest` and Groq `openai/gpt-oss-120b`; 2 requests per provider
+- [x] Live full-graph test (`-k full_graph -s` prints each stage) passes on both providers; both pause for approval as expected
+- [x] **Bug found live and fixed:** Gemini proposed `primary_action=refund` with `proposed_amount=null`. Now (1) the prompt says the amount is required for refunds, (2) a `PolicyProposal` validator rejects a refund without a positive amount, so the model is re-asked with the error, and (3) guardrail `G-AMOUNT-CAP` blocks a missing, non-positive, or above-total amount. Tests in `tests/test_refund_amount.py`; Gemini live re-run returns 149.99 on the first attempt
 - [ ] Smoke test (later): `dev` profile (Ollama) and an OpenRouter profile
 
 ### M3 — Agents
@@ -170,6 +171,13 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — First live provider check
+
+- User added Gemini and Groq keys. Ran 2 live requests per provider: tool-call round trip and Router (JSON-schema structured output). All passed on the first attempt; no config changes needed.
+- Confirmed from docs: both providers support native function calling through the OpenAI-compatible `tools` / `tool_choice` parameters, which our adapter already sends. Unconfirmed on Gemini's compatibility layer: `tool_choice` values other than `auto`, and parallel tool calls. Groq lists gpt-oss-120b as not supporting parallel tool use. So the M3 agentic loop should handle one tool call at a time and not rely on forced `tool_choice`.
+- Full-graph live run: both providers route correctly and pause for approval. Gemini omitted the refund amount (`proposed_amount: null`) while Groq gave 149.99. Fixed with a clearer prompt, a `PolicyProposal` validator (re-ask on missing amount), and `G-AMOUNT-CAP`; Gemini re-run gave 149.99 first try. Run `uv run pytest -m live -k full_graph -s -v` to see each stage's output.
+- The quota counters record Gemini usage under the Pacific-time day (2026-12-05 while it was already 12-06 in IST), as intended.
 
 ### 2026-12-06 — M2 implementation + design decisions
 
