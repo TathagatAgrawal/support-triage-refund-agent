@@ -72,6 +72,8 @@ def finalize(state: TicketState) -> FinalDecision:
     """Return the `FinalDecision` for a ticket whose workflow has reached the end."""
     router, proposal, guard = state.router_result, state.proposal, state.guardrail_decision
 
+    if state.escalation_reason is not None:
+        return _escalate(state, state.escalation_reason)
     if router is None:
         return _escalate(state, ReasonCode.INSUFFICIENT_INFO)
     if router.intent == Intent.OTHER:

@@ -649,16 +649,19 @@ erDiagram
 
 ### 13.1 CLI
 
+The CLI and (later) the API both go through one `TriageService` (`src/triage/service.py`), which validates reviewer and customer input before resuming a paused ticket. Global options: `--db` (env `TRIAGE_DB`, default `triage.db`, holding app tables and checkpoints) and `--profile` (env `TRIAGE_LLM_PROFILE`). Only `submit`, `reply`, `approve`, and `reject` call LLMs.
+
 ```bash
-triage submit "My headphones arrived with one dead earcup on Order #ORD-1042; I want a refund."
-triage reply  TKT-0008 "It's ORD-1043" # customer answers an order-ID request
-triage pending                       # list tickets awaiting approval or a customer reply
-triage show  TKT-0007                # full proposal + guardrail results
+triage submit "My headphones arrived with one dead earcup on Order #ORD-1042; I want a refund." \
+    --customer C-001 [--date 2026-12-01]
+triage reply   TKT-0008 "It's ORD-1043"   # customer answers an order-ID request
+triage pending                            # tickets waiting for a customer reply or a reviewer
+triage show    TKT-0007                   # stage outputs + what the ticket is waiting for
 triage approve TKT-0007 --note "Defect confirmed by photo"
 triage approve TKT-0009 --amount 75.00 --note "Partial refund: one earcup"
-triage reject  TKT-0007 --override replacement --note "Offer replacement instead"
-triage decision TKT-0007             # FinalDecision as JSON (or --pretty for a summary)
-triage audit TKT-0007                # node-by-node event log, incl. LLM calls
+triage reject  TKT-0007 --override store_credit --note "Offer store credit instead"
+triage decision TKT-0007                  # FinalDecision as JSON
+triage audit    TKT-0007                  # node-by-node event log, incl. LLM calls and pauses
 ```
 
 ### 13.2 HTTP API (minimal)
@@ -766,6 +769,9 @@ support-triage-refund-agent/
 ├── src/triage/
 │   ├── state.py                 # TicketState + schemas
 │   ├── graph.py                 # LangGraph wiring
+│   ├── service.py               # TriageService: submit / reply / approve / reject / views
+│   ├── checkpoint.py            # SQLite checkpointer with an allow-list of state types
+│   ├── workflow_config.py       # typed loader for config/workflow.yaml
 │   ├── agents/
 │   │   ├── router.py
 │   │   └── order_policy.py

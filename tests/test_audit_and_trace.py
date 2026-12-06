@@ -84,9 +84,18 @@ def test_every_node_writes_an_audit_event(conn, make_ticket):
     """Nodes log in execution order with their outputs and LLM call summaries."""
     _agentic_run(conn, make_ticket)
     events = events_for(conn, "TKT-0001")
-    assert [e.node for e in events] == ["router", "order_policy", "guardrail", "approval"]
+    assert [e.node for e in events] == [
+        "router",
+        "order_check",
+        "order_policy",
+        "guardrail",
+        "approval",
+    ]
 
-    router_event, policy_event, guardrail_event, approval_event = (e.payload for e in events)
+    router_event, check_event, policy_event, guardrail_event, approval_event = (
+        e.payload for e in events
+    )
+    assert check_event["result"] == "ok"
     assert router_event["router_result"]["order_id"] == "ORD-1042"
     assert router_event["outcome"] == "valid" and router_event["attempts"] == 1
     assert len(router_event["llm_calls"]) == 1
@@ -96,7 +105,9 @@ def test_every_node_writes_an_audit_event(conn, make_ticket):
     ]
     assert policy_event["proposal"]["proposed_amount"] == "149.99"
     assert guardrail_event["guardrail_decision"]["outcome"] == "needs_approval"
-    assert approval_event["status"] == "awaiting_approval"
+    assert guardrail_event["status"] == "awaiting_approval"
+    assert approval_event["paused"] is True
+    assert approval_event["requests"][0]["type"] == "approval_request"
 
 
 def test_invalid_router_output_is_audited(conn, make_ticket):

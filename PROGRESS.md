@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M5 — Pause / resume (next) |
-| **Overall** | M1–M4 done; 154 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M6 — Idempotent refunds (next) |
+| **Overall** | M1–M5 done; usable end to end from the `triage` CLI; 179 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -19,9 +19,10 @@
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
 1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
-2. M5: order check node + ask-customer pause (router already reads `customer_replies`; `intake.max_order_id_requests` is in config), approval `interrupt()` with amount edit (re-run `guardrails.evaluate` on the edited amount and reject `G-AMOUNT-CAP`), SQLite checkpointer, CLI.
-3. M6: refund ledger writes in `refunds.py` (both approved and auto-approved refunds).
-4. Later: Ollama (`dev` profile) and OpenRouter live checks.
+2. (Optional, user) Live CLI demo, e.g. `uv run triage --db demo.db submit "My headphones are broken, refund please" --date 2026-12-01`, then `triage reply TKT-0001 "ORD-1042"`, `triage approve TKT-0001 --amount 75`, `triage audit TKT-0001`.
+3. M6: refund ledger writes in `refunds.py` (both approved and auto-approved refunds), insert-or-return-existing on `idempotency_key`; replay tests (double approve, crash between refund and finalize).
+4. M7: eval dataset + harness (scripted reviewer and scripted customer replies via `TriageService`).
+5. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
 
@@ -99,16 +100,18 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] Tests: `test_guardrails.py` (every rule, limit boundary, config override, mixed-category cases, precedence), `test_finalizer.py` (every table row), `test_auto_refund_and_offers.py`
 - [x] Live check (prefetch, both providers): valid proposals with `item_ids: ["IT-1042-1"]`, refund 149.99, `G-THRESHOLD` → needs approval; 2 LLM calls per ticket, ~1.6–1.9 s
 
-### M5 — Pause / resume
+### M5 — Pause / resume ✅
 
-- [ ] Order Check node (code): for `refund_request` / `order_status`, require an order ID that exists and belongs to the customer — §3, §5
-- [ ] Ask-customer pause via `interrupt()`: status `awaiting_customer`, request reason `missing` / `not_found` / `not_owned`; resume payload `{"reply": str}`; extract `ORD-\d+` by regex, Intake Router as fallback; escalate after `max_order_id_requests` — §3, §9.2
-- [ ] Approval node using LangGraph `interrupt()` — §9.2
-- [ ] SQLite checkpointer keyed by `ticket_id`
-- [ ] Resume payload validation (`decision`, `approved_amount`, `override_action`, `reviewer`, `note`); edited amount must be > 0 and ≤ order total, otherwise rejected back to the reviewer with the ticket still paused. (`Review.approved_amount` and `ReviewSummary.amount_edited` already exist; the refund stub already uses the approved amount.)
-- [ ] `cli.py` (Typer + Rich): `submit`, `reply`, `pending`, `show`, `approve [--amount]`, `reject --override`, `decision`, `audit` — §13.1; repoint `[project.scripts] triage` to it
-- [ ] `tests/test_graph_resume.py`: pause, restart process (new graph instance), resume all paths (approve, approve with edited amount, reject, customer reply valid / invalid / asks exhausted)
-- [ ] No timeouts on paused tickets (by design)
+- [x] Order Check node (code): refund / status tickets need an order ID that exists and belongs to the customer; otherwise `OrderIdRequest` (`missing` / `not_found` / `not_owned`) and status `awaiting_customer` — §3, §5
+- [x] Ask Customer node: `interrupt()` with the request; reply stored in `customer_replies`; `ORD-####` regex fast path (no LLM call), else the Intake Router re-reads the replies; escalates after `intake.max_order_id_requests` (`INSUFFICIENT_INFO` if never given, `ORDER_NOT_FOUND` if wrong) via `TicketState.escalation_reason`
+- [x] Approval node: `interrupt()` with proposal + triggered rules; validates the `Review` (consistency rules on the model) and re-checks an edited amount with the guardrail; re-interrupts with an `error` until valid — §9.2
+- [x] Durable SQLite checkpointer (`checkpoint.py`), thread_id = ticket_id; explicit `allowed_msgpack_modules` allow-list of state types (LangGraph will block unregistered types in future)
+- [x] `service.py` (`TriageService`): submit / reply / approve / reject validate before resuming; view / pending / audit work without LLM keys (`need_llm=False`); `tickets` table mirrors status and final decision
+- [x] `cli.py` (Typer + Rich): `submit`, `reply`, `pending`, `show`, `approve [--amount]`, `reject [--override]`, `decision`, `audit`; `[project.scripts] triage = "triage.cli:app"`
+- [x] Audit: a `paused` event (with the request payload) whenever a node interrupts
+- [x] Tests: `test_graph_resume.py` (approve, edited amount, invalid amounts, node-level re-check, reject/override, restart with new connections, registered-types check, every order-ID path), `test_cli.py` (full CLI flow); M1 preset-review tests converted to real resumes
+- [x] No timeouts on paused tickets (by design)
+- [ ] Optional: live CLI demo with a real model (about 2 calls per ticket); see Next Up
 
 ### M6 — Idempotent refunds
 
@@ -169,6 +172,10 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Guardrail recomputes return windows and returnability in code, per refunded item; auto-refund requires model **and** code to agree | Don't trust the model on checkable facts; a wrong "eligible" can't trigger an auto-refund |
 | 2026-12-06 | New rules `G-NON-RETURNABLE`, `G-ITEM-MISMATCH`, `G-COMPENSATION` (replacement / store credit need approval) beyond the original spec list | Gaps found while implementing M4 |
 | 2026-12-06 | Offers are recorded by the finalize node (`offers` table); `finalizer.finalize` stays pure | Keep the resolution logic side-effect free and unit-testable |
+| 2026-12-06 | M1's preset-review approval stub removed; tests now pause and resume through `interrupt()` / `Command(resume=...)` | No backdoor into approval; tests exercise the real path |
+| 2026-12-06 | A reference to another customer's order triggers an order-ID request (`not_owned`) instead of reaching the guardrail; the foreign order is never loaded into state | Intake handles it before any LLM sees the other customer's data; `G-ORDER-MISMATCH` stays as defense in depth |
+| 2026-12-06 | Reviewer input is validated twice: by `TriageService` before resuming (immediate error, ticket stays paused) and by the approval node (re-interrupts with an error) | Clear UX plus defense in depth |
+| 2026-12-06 | Checkpoints register an explicit allow-list of state types for deserialization | LangGraph warns unregistered types will be blocked; avoids a future breaking upgrade |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
@@ -185,6 +192,12 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — M5 pause / resume + CLI
+
+- Implemented M5 (see checklist); 179 unit tests green. Probed LangGraph first: interrupt/resume across a fresh process works, multiple `interrupt()` calls in one node work for re-asking, Pydantic state with Decimal/date round-trips through `SqliteSaver`.
+- Surprise: LangGraph logs "Deserializing unregistered type ... will be blocked in a future version"; fixed with an explicit allow-list (`checkpoint.allowed_state_types`).
+- Not run live yet (no CLI demo against a real model).
 
 ### 2026-12-06 — M4 guardrails + finalizer
 

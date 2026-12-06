@@ -1,4 +1,4 @@
-"""End-to-end tests of the M1 graph with the scripted fake LLM adapter."""
+"""End-to-end tests of the graph with the scripted fake LLM adapter (incl. approval resume)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from triage.graph import Deps, build_graph, run_ticket
+from triage.graph import Deps, build_graph, resume, run_ticket
 from triage.llm.adapters.scripted import ScriptedLLMClient
 from triage.state import (
     Action,
@@ -43,12 +43,16 @@ REFUND_PROPOSAL = PolicyProposal(
 def run(conn):
     """Return a helper that runs a ticket through a graph built with the given scripts."""
 
-    def runner(ticket, router_script, policy_script=()):
-        """Build the graph with scripted clients, run the ticket, and return (state, clients)."""
+    def runner(ticket, router_script, policy_script=(), review=None):
+        """Run the ticket with scripted clients; if `review` is given, resume the approval pause."""
         router_llm = ScriptedLLMClient(router_script)
         policy_llm = ScriptedLLMClient(policy_script)
         graph = build_graph(Deps(conn=conn, router_llm=router_llm, policy_llm=policy_llm))
-        return run_ticket(graph, ticket), router_llm, policy_llm
+        state = run_ticket(graph, ticket)
+        if review is not None:
+            assert state.status == TicketStatus.AWAITING_APPROVAL
+            state = resume(graph, ticket.ticket_id, review.model_dump(mode="json"))
+        return state, router_llm, policy_llm
 
     return runner
 
@@ -71,8 +75,8 @@ def test_refund_request_pauses_for_approval(run, make_ticket):
 def test_approved_refund_executes_and_resolves(run, make_ticket):
     """With an approving review present, the refund executes and the decision records it."""
     ticket = make_ticket(HEADPHONES)
-    ticket.review = Review(decision=ReviewDecision.APPROVE, reviewer="alex")
-    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
+    review = Review(decision=ReviewDecision.APPROVE, reviewer="alex")
+    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL], review=review)
 
     decision = state.final_decision
     assert state.status == TicketStatus.RESOLVED
@@ -86,10 +90,10 @@ def test_approved_refund_executes_and_resolves(run, make_ticket):
 def test_approved_refund_with_edited_amount(run, make_ticket):
     """A reviewer-edited amount is what gets refunded, and the edit is recorded."""
     ticket = make_ticket(HEADPHONES)
-    ticket.review = Review(
+    review = Review(
         decision=ReviewDecision.APPROVE, reviewer="alex", approved_amount=Decimal("75.00")
     )
-    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
+    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL], review=review)
 
     decision = state.final_decision
     assert decision is not None
@@ -101,8 +105,8 @@ def test_approved_refund_with_edited_amount(run, make_ticket):
 def test_rejected_refund_applies_fallback(run, make_ticket):
     """A rejecting review skips the refund and applies the proposal's fallback action."""
     ticket = make_ticket(HEADPHONES)
-    ticket.review = Review(decision=ReviewDecision.REJECT, reviewer="alex")
-    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
+    review = Review(decision=ReviewDecision.REJECT, reviewer="alex")
+    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL], review=review)
 
     assert state.refund_record is None
     assert state.final_decision is not None
@@ -113,10 +117,10 @@ def test_rejected_refund_applies_fallback(run, make_ticket):
 def test_rejected_refund_with_override(run, make_ticket):
     """A reviewer override takes precedence over the proposed fallback."""
     ticket = make_ticket(HEADPHONES)
-    ticket.review = Review(
+    review = Review(
         decision=ReviewDecision.REJECT, reviewer="alex", override_action=Action.STORE_CREDIT
     )
-    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
+    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL], review=review)
 
     assert state.final_decision is not None
     assert state.final_decision.resolution == Resolution.STORE_CREDIT
@@ -176,13 +180,12 @@ def test_invalid_policy_output_requires_approval(run, make_ticket):
     assert state.guardrail_decision.triggered_rules == ["G-UNKNOWN"]
 
 
-def test_refund_for_another_customers_order_is_blocked(run, make_ticket):
-    """A refund proposal for an order owned by someone else is blocked and escalated."""
+def test_order_of_another_customer_triggers_order_id_request(run, make_ticket):
+    """A ticket citing someone else's order pauses to ask for the customer's own order ID."""
     ticket = make_ticket(HEADPHONES, customer_id="C-002")
-    state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
+    state, _, policy_llm = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
 
-    assert state.guardrail_decision is not None
-    assert state.guardrail_decision.outcome == GuardrailOutcome.BLOCKED
-    assert state.refund_record is None
-    assert state.final_decision is not None
-    assert state.final_decision.resolution == Resolution.ESCALATE
+    assert state.status == TicketStatus.AWAITING_CUSTOMER
+    assert [r.reason for r in state.order_id_requests] == ["not_owned"]
+    assert state.order is None  # the other customer's order is never loaded into the state
+    assert policy_llm.calls == []

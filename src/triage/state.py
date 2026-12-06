@@ -112,6 +112,7 @@ class TicketStatus(StrEnum):
     ROUTED = "routed"
     ASSESSED = "assessed"
     GUARDRAIL_CHECKED = "guardrail_checked"
+    AWAITING_CUSTOMER = "awaiting_customer"
     AWAITING_APPROVAL = "awaiting_approval"
     REFUNDING = "refunding"
     FINALIZING = "finalizing"
@@ -276,6 +277,14 @@ class GuardrailDecision(BaseModel):
     triggered_rules: list[str] = Field(default_factory=list)
 
 
+class OrderIdRequest(BaseModel):
+    """One request to the customer for a usable order ID (spec §3)."""
+
+    reason: Literal["missing", "not_found", "not_owned"]
+    attempt: int = Field(ge=1)
+    order_id_given: str | None = Field(default=None, description="The unusable ID, if any")
+
+
 class ToolCallRecord(BaseModel):
     """A tool call the Order & Policy Agent made in agentic mode, and whether it succeeded."""
 
@@ -292,9 +301,21 @@ class Review(BaseModel):
     approved_amount: Decimal | None = Field(
         default=None, description="Reviewer-edited refund amount; None = use the proposed amount"
     )
-    reviewer: str
+    reviewer: str = Field(min_length=1)
     note: str = ""
     reviewed_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        """Only approvals carry an amount (> 0); only rejections carry an override action."""
+        if self.approved_amount is not None:
+            if self.decision != ReviewDecision.APPROVE:
+                raise ValueError("approved_amount is only allowed when approving")
+            if self.approved_amount <= 0:
+                raise ValueError("approved_amount must be > 0")
+        if self.override_action is not None and self.decision != ReviewDecision.REJECT:
+            raise ValueError("override_action is only allowed when rejecting")
+        return self
 
 
 class RefundRecord(BaseModel):
@@ -357,8 +378,12 @@ class TicketState(BaseModel):
     review: Review | None = None
     refund_record: RefundRecord | None = None
     final_decision: FinalDecision | None = None
+    order_id_requests: list[OrderIdRequest] = Field(default_factory=list)
+    escalation_reason: ReasonCode | None = Field(
+        default=None, description="Set when the workflow gives up early (e.g. no usable order ID)"
+    )
     customer_replies: list[str] = Field(
-        default_factory=list, description="Customer answers to order-ID requests (M5)"
+        default_factory=list, description="Customer answers to order-ID requests"
     )
     tool_calls: list[ToolCallRecord] = Field(default_factory=list)
     llm_trace: list[LLMCallRecord] = Field(default_factory=list)

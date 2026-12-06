@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from triage import tools
-from triage.graph import Deps, build_graph, run_ticket
+from triage.graph import Deps, build_graph, resume, run_ticket
 from triage.llm.adapters.scripted import ScriptedLLMClient
 from triage.refunds import AUTO_APPROVER
 from triage.state import (
@@ -102,9 +102,10 @@ def test_rejected_refund_records_replacement_offer(conn, make_ticket):
         router_llm=ScriptedLLMClient([route]),
         policy_llm=ScriptedLLMClient([proposal]),
     )
-    ticket = make_ticket("msg")
-    ticket.review = Review(decision=ReviewDecision.REJECT, reviewer="alex")
-    state = run_ticket(build_graph(deps), ticket)
+    graph = build_graph(deps)
+    run_ticket(graph, make_ticket("msg"))
+    review = Review(decision=ReviewDecision.REJECT, reviewer="alex")
+    state = resume(graph, "TKT-0001", review.model_dump(mode="json"))
 
     decision = state.final_decision
     assert decision is not None and decision.resolution == Resolution.REPLACEMENT
