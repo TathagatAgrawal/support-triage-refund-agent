@@ -20,3 +20,4 @@
 - Keep the LLM layer provider-agnostic: agents import only from `triage.llm`, never a vendor SDK.
 - Guardrails, refund execution, and decision finalization stay deterministic (no LLM calls).
 - Tests must not call real models; use the scripted fake adapter.
+- Never commit `.env` or API keys. Add new env vars to `.env.example`; LLM providers, models, rate limits, and profiles live in `config/llm.yaml`.

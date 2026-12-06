@@ -66,7 +66,7 @@ The LLM layer is **provider-agnostic**: the same workflow runs against a locally
 - Integration with a real payment processor or helpdesk (all backends are mocked).
 - Multi-turn conversations with the customer (one ticket in, one decision out).
 - Authentication / multi-tenant reviewer management.
-- Committing to a specific LLM provider at this stage.
+- Locking the code to a specific LLM provider (Gemini is the primary target, but only through configuration).
 
 ---
 
@@ -216,7 +216,7 @@ Proposing the **fallback action up front** means the reject path needs no furthe
 
 ## 6. LLM Layer (Provider-Agnostic)
 
-The provider is intentionally left open. The workflow must run unchanged against a locally hosted model (e.g. via Ollama, vLLM, or llama.cpp) or any hosted API, chosen purely by configuration.
+The workflow must run unchanged against a locally hosted model (e.g. via Ollama, vLLM, or llama.cpp) or any hosted API, chosen purely by configuration. **Google Gemini is the primary hosted target**, reached through its OpenAI-compatible endpoint, so a single OpenAI-compatible adapter covers Gemini, other free hosted options, and local servers alike.
 
 ### 6.1 Structure
 
@@ -289,30 +289,62 @@ Both modes produce the same `PolicyProposal`, so evals can compare them directly
 
 ### 6.5 Configuration
 
+`config/llm.yaml` has two parts: **providers** (endpoint, API-key env var name, and a catalogue of models with per-model rate limits) and **profiles** (which provider/model each agent role uses). The active profile is chosen with `TRIAGE_LLM_PROFILE`. Secrets live only in `.env` (gitignored; template in `.env.example`); the config names the env var, never the key. The file is parsed and validated by `triage.llm.config`, which rejects unknown keys and profiles that reference undeclared providers or models.
+
 ```yaml
-# config/llm.yaml
-roles:
-  router:
-    provider: openai_compatible
-    base_url: http://localhost:11434/v1     # e.g. a local model server
-    model: <small-model>
-    params: { temperature: 0, max_tokens: 256 }
-  policy:
-    provider: openai_compatible
-    base_url: ${POLICY_BASE_URL}
-    api_key_env: POLICY_API_KEY             # secrets come from env, never from config
-    model: <larger-model>
-    tool_mode: agentic                      # or: prefetch
-    params: { temperature: 0, max_tokens: 1024 }
-structured_output:
-  max_retries: 2
+# config/llm.yaml (abridged)
+providers:
+  gemini:
+    kind: openai_compatible
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    quota_reset_timezone: America/Los_Angeles
+    models:
+      gemini-flash-lite-latest: { limits: { rpm: 15, tpm: 250000, rpd: 500 } }
+  ollama:
+    kind: openai_compatible
+    base_url: http://localhost:11434/v1
+    models:
+      qwen3:8b: {}                       # local: no limits
+
+profiles:
+  dev:        # local, free, offline
+    router: { provider: ollama, model: "qwen3:8b" }
+    policy: { provider: ollama, model: "qwen3:8b", tool_mode: prefetch }
+  gemini-dev: # hosted Gemini free tier
+    router: { provider: gemini, model: gemini-flash-lite-latest }
+    policy: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch }
 ```
+
+| Profile | Use for | Cost / quota |
+| --- | --- | --- |
+| *(scripted fake)* | Unit and integration tests, CI | None; no network |
+| `dev` | Day-to-day development | Local Ollama; unlimited |
+| `gemini-dev` | Hosted runs on Gemini's free tier | Free; moderate daily quota |
+| `gemini` | Primary target, spot checks, evals | Free tier is small; use sparingly |
+| `groq` | Optional second hosted free option | Free; separate quota |
 
 ### 6.6 Observability & reproducibility
 
 - Every call is logged to the audit log with role, provider, model, prompt hash, token usage, latency, retry count, and validation outcome.
 - An optional **record/replay cache** (keyed by prompt hash + model + params) lets eval runs be replayed offline and deterministically.
 - The **scripted fake adapter** returns canned outputs per test case, so graph, guardrail, and resume tests never touch a real model.
+
+### 6.7 Rate limiting
+
+Hosted free tiers have small quotas, and the daily caps matter more than the per-minute ones. Every adapter built for a model that has `limits` is wrapped in a rate limiter before agents see it:
+
+| Limit | Meaning | Behavior when reached |
+| --- | --- | --- |
+| `rpm` / `tpm` | Requests / tokens per minute | **Wait** (sliding window) until the call fits |
+| `rpd` / `tpd` | Requests / tokens per day | **Fail fast** with a `QuotaExhausted` error; never wait hours |
+
+- **Persistent daily counters.** Daily usage is stored in a small SQLite file (`.cache/llm_quota.sqlite3`) so it survives restarts and is shared by CLI runs, tests against real models, and evals.
+- **Provider-correct reset.** Daily windows reset at midnight in the provider's `quota_reset_timezone` (Gemini: Pacific time).
+- **Safety margin.** Only `safety_margin` (default 90%) of each quota is used, leaving room for retries and for usage outside this project. Gemini quotas are per Google Cloud project, not per key.
+- **Token accounting.** Calls are admitted using an estimate (`prompt size + max_tokens`) and then corrected with the provider's reported usage.
+- **Retries count.** Structured-output retries (§6.3) and provider `429` responses are counted against the same budget; a `429` triggers backoff that honors `Retry-After`.
+- **Fail-safe interplay.** If quota runs out mid-ticket, the run stops with a clear error before any state change that matters; nothing is guessed and no refund can result.
 
 ---
 
@@ -649,7 +681,7 @@ flowchart LR
 | --- | --- | --- |
 | Language | Python 3.12 | Ecosystem fit |
 | Orchestration | LangGraph | First-class state graphs, `interrupt()`, durable checkpointers; independent of LLM provider |
-| LLM | **Open.** Own `LLMClient` interface + adapters; any local or hosted model | Avoid lock-in; compare models in evals |
+| LLM | Google Gemini (primary hosted), Ollama (local dev); behind own `LLMClient` interface + OpenAI-compatible adapter, with per-model rate limiting | Avoid lock-in; stay within free quotas; compare models in evals |
 | Schemas | Pydantic v2 | Validated agent outputs, state, and final decision |
 | Storage | SQLite | Zero-ops; checkpoints, mock data, ledger, audit |
 | CLI | Typer + Rich | Readable reviewer view |
@@ -664,6 +696,7 @@ flowchart LR
 support-triage-refund-agent/
 ├── PROJECT_SPEC.md
 ├── pyproject.toml
+├── .env.example                 # template for .env (API keys, active profile)
 ├── config/
 │   ├── guardrails.yaml
 │   └── llm.yaml                 # role → provider/model mapping
@@ -678,6 +711,8 @@ support-triage-refund-agent/
 │   ├── llm/
 │   │   ├── base.py              # LLMClient protocol, neutral message/tool types
 │   │   ├── structured.py        # validate · repair · retry
+│   │   ├── config.py            # typed loader for config/llm.yaml
+│   │   ├── ratelimit.py         # rpm/tpm wait, rpd/tpd fail-fast, persistent counters
 │   │   ├── registry.py          # config → adapter
 │   │   └── adapters/
 │   │       ├── openai_compatible.py
@@ -720,7 +755,7 @@ support-triage-refund-agent/
 
 ## 18. Open Questions
 
-- **Which LLM provider(s)?** Deliberately open. Which local and/or hosted models should be in the initial eval matrix?
+- **Eval model matrix.** Gemini is the primary provider; which other local and hosted models go into the eval matrix (decided at M7)? Gemini's free daily quota may require spreading eval runs over days, the record/replay cache, or a paid tier.
 - **Build vs. reuse the LLM layer?** Write thin adapters ourselves (more educational, fewer dependencies) or wrap an existing multi-provider library behind the same `LLMClient` interface?
 - Should small, in-policy refunds (e.g. under `$25`) be allowed to auto-complete, or should every refund require approval? (Spec currently: every refund requires approval via `G-ANY-REFUND`.)
 - Should the reviewer be able to **edit** the proposed amount before approving, rather than only approve/reject/override the action?

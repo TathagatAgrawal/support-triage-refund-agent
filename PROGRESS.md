@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M2 — LLM layer (not started) |
-| **Overall** | M1 skeleton done: full graph runs end to end with the scripted fake LLM; 24 tests green; CI on GitHub Actions |
+| **Current milestone** | M2 — LLM layer (in progress) |
+| **Overall** | M1 done; M2 started (LLM config + rate-limit settings for Gemini in place, not yet enforced); 34 tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -18,11 +18,12 @@
 
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
-1. Decide open question "build vs. reuse the LLM layer" (affects all of M2) and pick a first local model to smoke-test against.
-2. Extend `src/triage/llm/base.py` (already has `Capabilities`, `GenerationParams`, `Usage`, `latency_ms`) as needed and implement strategy selection + retry-with-feedback in `src/triage/llm/structured.py` (spec §6.3).
-3. Implement `src/triage/llm/registry.py` + `config/llm.yaml` (spec §6.5).
-4. Implement `src/triage/llm/adapters/openai_compatible.py` with `httpx`, incl. tool-call translation.
-5. Add `tests/test_structured_output.py`, then wire the registry into `graph.Deps` construction.
+1. **User:** decide "build vs. reuse the LLM layer" (recommendation: own thin OpenAI-compatible adapter on `httpx`; see Open Questions). Also: user creates `.env` from `.env.example` with `GEMINI_API_KEY` and `GROQ_API_KEY`, and verifies model IDs and free-tier limits (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page), updating `config/llm.yaml`.
+   - **Priority (user, 2026-12-06): make Gemini and Groq work end to end first; Ollama and OpenRouter come after.**
+2. Implement `src/triage/llm/adapters/openai_compatible.py` (must work against Gemini's OpenAI-compatible endpoint and Ollama), incl. tool-call translation, `429`/`Retry-After` handling.
+3. Implement `src/triage/llm/ratelimit.py` per spec §6.7 (rpm/tpm wait, rpd/tpd fail fast, SQLite-persisted daily counters, provider reset timezone, safety margin) with tests using a fake clock.
+4. Implement `src/triage/llm/registry.py`: load `.env` (add `python-dotenv` via `uv add`), load config (`triage.llm.config`), build rate-limited adapters for the active profile, and construct `graph.Deps`.
+5. Strategy selection + retry-with-feedback in `src/triage/llm/structured.py` (spec §6.3) + `tests/test_structured_output.py`; then smoke-test with the `gemini-dev` and `groq` profiles (Ollama `dev` and OpenRouter later).
 
 ## How to Resume
 
@@ -64,11 +65,15 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 
 - [ ] `llm/base.py`: full `Capabilities`, `GenerationParams`, usage/latency in `LLMResponse` — §6.2
 - [ ] `llm/structured.py`: strategy selection (JSON schema → JSON mode → prompt+extract), Pydantic validation, retry with error feedback, "invalid" result after max retries — §6.3
-- [ ] `llm/registry.py`: build adapters per role from `config/llm.yaml`; API keys from env only — §6.5
-- [ ] `llm/adapters/openai_compatible.py` (via `httpx`) incl. tool-call translation
-- [ ] `config/llm.yaml` with `router` and `policy` roles
+- [x] `config/llm.yaml`: providers (Gemini, Groq, OpenRouter, Ollama) with per-model rate limits, and profiles `dev` / `gemini-dev` / `gemini` / `groq` — §6.5
+- [x] `llm/config.py`: typed, strict loader + validation; `tests/test_llm_config.py` — §6.5
+- [x] `.env.example` (API keys, `TRIAGE_LLM_PROFILE`, `OLLAMA_BASE_URL`); `.env` gitignored, `.env.example` tracked
+- [ ] `llm/ratelimit.py`: enforce `config/llm.yaml` limits — §6.7
+- [ ] `llm/registry.py`: load `.env`, build rate-limited adapters per role from the active profile; API keys from env only — §6.5
+- [ ] `llm/adapters/openai_compatible.py` (via `httpx`) incl. tool-call translation and `429` backoff
 - [ ] `tests/test_structured_output.py` (valid, repairable, unrecoverable outputs)
-- [ ] Smoke test against one real local model
+- [ ] Smoke test (first): `gemini-dev` (Gemini free tier) and `groq` profiles, opt-in tests marked so CI never calls real models
+- [ ] Smoke test (later): `dev` profile (Ollama) and an OpenRouter profile
 
 ### M3 — Agents
 
@@ -132,13 +137,17 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | LLM output failures fail safe: invalid router output → `escalate`; invalid policy output → `proposal=None` → `G-UNKNOWN` → human review | Spec §6.3 fail-safe principle |
 | 2026-12-06 | M1 approval gate is a stub: consumes a `review` pre-set on the state, otherwise ends with `awaiting_approval` | Lets M1 test both review paths before M5 adds `interrupt()` |
 | 2026-12-06 | Ruff `D` (pydocstyle, google) rules enforce docstrings everywhere; ruff excludes `*.md` | Enforces repo convention in CI; ruff would otherwise reformat code snippets in the spec |
+| 2026-12-06 | Google Gemini is the primary hosted LLM, reached via its OpenAI-compatible endpoint; Ollama for local dev; Groq/OpenRouter as optional free alternatives. Code stays provider-agnostic | User choice; one OpenAI-compatible adapter covers all of them |
+| 2026-12-06 | Bring-up order: Gemini and Groq first, then Ollama and OpenRouter. `.env.example` defaults to `TRIAGE_LLM_PROFILE=gemini-dev` | User priority |
+| 2026-12-06 | Per-model rate limits in `config/llm.yaml`: rpm/tpm wait, rpd/tpd fail fast, persisted daily counters, provider reset timezone, 90% safety margin (spec §6.7) | Stay within free quotas; Gemini free-tier daily caps are small and per Google Cloud project |
+| 2026-12-06 | Free-tier numbers in `config/llm.yaml` are conservative public reports (Nov 2026), not official; model IDs use `-latest` aliases for now and must be pinned before evals | Google doesn't publish per-model free limits; real values are on the AI Studio rate-limit page |
 
 ## Open Questions
 
 Mirror of spec §18. Move items to the Decision Log once resolved.
 
-- [ ] Which LLM provider(s)/models go in the initial eval matrix?
-- [ ] Write thin LLM adapters ourselves, or wrap an existing multi-provider library behind `LLMClient`?
+- [x] ~~Which LLM provider?~~ → Gemini primary (see Decision Log). Still open for M7: which other models join the eval matrix, and how to fit eval runs into Gemini's free daily quota (spread over days / record-replay cache / paid tier).
+- [ ] **(Blocks M2)** Write thin LLM adapters ourselves, or wrap an existing multi-provider library behind `LLMClient`? Candidates considered: LiteLLM (broadest; heavy, gateway-oriented; had a compromised PyPI release in Mar 2026), any-llm (lighter LiteLLM-style API), Instructor (structured output + retries on top of provider SDKs), PydanticAI (full agent framework; overlaps LangGraph), LangChain chat models (`langchain-google-genai`; natural with LangGraph), Google's `google-genai` SDK (native Gemini only). Recommendation: own thin OpenAI-compatible adapter on `httpx`, since Gemini, Groq, OpenRouter, and Ollama all expose that API; add a native `google-genai` adapter only if a Gemini-specific feature is needed.
 - [ ] Allow small in-policy refunds to auto-complete, or keep approval for all refunds?
 - [ ] Should reviewers be able to edit the refund amount before approving?
 - [ ] Tickets without an order ID: escalate (current) or look up by customer history?
@@ -147,6 +156,13 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — Gemini + LLM config with rate limits
+
+- User chose Google Gemini as the LLM. Added `config/llm.yaml` (providers, per-model rate limits, profiles), `triage.llm.config` loader with strict validation, `.env.example`, and 10 config tests (34 total, green). Spec §6 updated (§6.5 config, new §6.7 rate limiting).
+- Rate limits are configured and validated but **not enforced yet** (`ratelimit.py` is M2).
+- Research notes: Gemini free tier reportedly ~20 RPD for Flash models and ~500 RPD for Flash-Lite (third-party, Nov 2026); limits are per Google Cloud project and reset at midnight Pacific. Gemini exposes an OpenAI-compatible endpoint at `https://generativelanguage.googleapis.com/v1beta/openai/`.
+- Gotcha: `.gitignore` pattern `.env.*` also matched `.env.example`; added `!.env.example`.
 
 ### 2026-12-06 — M1 skeleton + CI
 

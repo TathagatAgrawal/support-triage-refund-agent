@@ -12,6 +12,7 @@ wheels/
 # Local env and secrets
 .env
 .env.*
+!.env.example
 
 # Local SQLite databases (checkpoints, mock data, ledger)
 *.db
@@ -21,3 +22,6 @@ wheels/
 # Tooling caches
 .pytest_cache/
 .ruff_cache/
+
+# Runtime caches (LLM quota counters, record/replay cache)
+.cache/
