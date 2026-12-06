@@ -9,7 +9,7 @@
 | | |
 | --- | --- |
 | **Current milestone** | M4 — Guardrails + finalizer (next) |
-| **Overall** | M1–M3 done; agentic tool calling verified live on Gemini and Groq; 108 unit tests green; CI on GitHub Actions |
+| **Overall** | M1–M3 done; agentic tool calling verified live on Gemini and Groq (opt-in profiles; default is prefetch); 109 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -85,7 +85,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] Both modes emit `PolicyProposal` via `generate_structured_result` (attempt counts) — §5.2
 - [x] `llm/recording.py`: `RecordingClient` traces every call (`LLMCallRecord`) into `TicketState.llm_trace`; `audit.py`: every graph node writes an `audit_events` row (outputs, outcome/attempts/error, LLM calls, tool calls) — §6.6
 - [x] Adapter echoes opaque tool-call fields (`ToolCall.provider_extra`), required for Gemini thought signatures
-- [x] `gemini-dev`, `gemini`, `groq` profiles switched to `tool_mode: agentic`; live full-graph run passes on Gemini and Groq (6 calls per ticket)
+- [x] Agentic mode verified live on Gemini and Groq (6 calls per ticket); then **default switched back to `prefetch`** (2 calls per ticket) with opt-in `gemini-dev-agentic` / `groq-agentic` profiles
 - [x] Tests: `test_agentic_policy.py`, `test_audit_and_trace.py`, `test_router_intake.py`
 
 ### M4 — Guardrails + finalizer
@@ -93,6 +93,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [ ] `config/workflow.yaml` + typed loader: `guardrails.auto_refund_limit` (default 50.00), `repeat_refund_limit`, `repeat_refund_lookback_days`, `risk_signals_requiring_review`; `intake.max_order_id_requests` — §8.2
 - [ ] `guardrails.py`: pure `evaluate(state, config) -> GuardrailDecision`, all rules in §8.1 (remove M1's `G-ANY-REFUND`; add `G-THRESHOLD`, `G-WINDOW`, `G-RISK-FLAG`, `G-REPEAT`, `G-RISK-SIGNAL`, `G-AMOUNT-CAP`, `G-AUTO-REFUND`), precedence `blocked > needs_approval > auto_ok`, record all triggered rule IDs
 - [ ] `graph.py`: route `auto_ok` + `primary_action = refund` to the Refund Executor (auto-refund path; no review)
+- [ ] Mixed-category orders: prefetch policy clauses for **every** category in the order (today only `items[0].category`); let the proposal name the affected `item_ids` and cap the refund at those items' total; add a mixed-category seed order (e.g. electronics + apparel, delivered between 30 and 60 days ago) as a test/eval case
 - [ ] `tests/test_guardrails.py`: one test per rule + precedence + auto-refund boundary (exactly at the limit) + invalid-LLM-output → `G-UNKNOWN`
 - [ ] `finalizer.py`: resolution logic table in §10; calls `offer_alternative` where relevant
 - [ ] `tests/test_finalizer.py`: every row of the resolution table
@@ -164,6 +165,7 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Agent tools are least-privilege: `get_customer` has no ID parameter; `get_order` hides other customers' orders (same error as "not found") | The model can't read data outside the ticket's customer |
 | 2026-12-06 | Guardrail snapshots (order/customer/policy) are always prefetched by code, even in agentic mode | Safety checks must not depend on the model's tool choices |
 | 2026-12-06 | `ToolCall.provider_extra` keeps unknown wire fields and echoes them back | Gemini requires its `thought_signature` on the next turn; stays provider-agnostic |
+| 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
 

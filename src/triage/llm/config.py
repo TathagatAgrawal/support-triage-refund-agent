@@ -115,7 +115,7 @@ class RoleConfig(_Strict):
 
     provider: str
     model: str
-    tool_mode: Literal["agentic", "prefetch"] = "agentic"
+    tool_mode: Literal["agentic", "prefetch"] = "prefetch"
     max_tool_steps: int = Field(default=4, ge=1, description="Model turns allowed in agentic mode")
     params: GenerationParams = Field(default_factory=GenerationParams)
 

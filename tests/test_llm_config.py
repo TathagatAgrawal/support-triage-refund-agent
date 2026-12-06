@@ -103,3 +103,11 @@ def test_invalid_timezone_is_rejected():
     data["providers"]["p"]["quota_reset_timezone"] = "Mars/Olympus"
     with pytest.raises(ValidationError, match="timezone"):
         LLMConfig.model_validate(data)
+
+
+def test_prefetch_is_default_and_agentic_profiles_opt_in(config):
+    """Default profiles prefetch facts; `*-agentic` profiles use native tool calling."""
+    for name, profile in config.profiles.items():
+        expected = "agentic" if name.endswith("-agentic") else "prefetch"
+        assert profile.policy.tool_mode == expected, name
+    assert {"gemini-dev-agentic", "groq-agentic"} <= set(config.profiles)

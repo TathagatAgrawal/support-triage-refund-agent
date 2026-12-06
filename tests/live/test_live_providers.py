@@ -28,7 +28,8 @@ from triage.state import Action, GuardrailOutcome, Intent, TicketState, TicketSt
 pytestmark = pytest.mark.live
 
 HEADPHONES = "My headphones arrived with one dead earcup on Order #ORD-1042; I want a refund."
-PROFILES = ["gemini-dev", "groq"]
+PROFILES = ["gemini-dev", "groq"]  # default (prefetch) profiles
+AGENTIC_PROFILES = ["gemini-dev-agentic", "groq-agentic"]
 BUSINESS_DATE = date(2026, 12, 1)  # reference date of the seed data (see seed.sql)
 
 
@@ -85,7 +86,7 @@ def test_router_classifies_refund_request(profile):
     assert result.order_id == "ORD-1042"
 
 
-@pytest.mark.parametrize("profile", PROFILES)
+@pytest.mark.parametrize("profile", PROFILES + AGENTIC_PROFILES)
 def test_full_graph_pauses_refund_for_approval(profile):
     """A refund ticket runs through both real agents and stops at the approval gate."""
     _require_key(profile)
@@ -108,6 +109,11 @@ def test_full_graph_pauses_refund_for_approval(profile):
     if state.proposal.primary_action == Action.REFUND:
         assert state.status == TicketStatus.AWAITING_APPROVAL
         assert state.refund_record is None
+    policy_calls = [r for r in state.llm_trace if r.role == "policy"]
+    if profile in AGENTIC_PROFILES:
+        assert state.tool_calls, "agentic mode should look facts up with tools"
+    else:
+        assert state.tool_calls == [] and len(policy_calls) == 1, "prefetch = one policy call"
 
 
 @pytest.mark.parametrize("profile", PROFILES)

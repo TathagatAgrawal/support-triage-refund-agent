@@ -20,9 +20,9 @@
 # - neither:              schema goes in the prompt; JSON is extracted from free text.
 # - If a provider rejects schema-constrained requests, set supports_json_schema: false.
 #
-# tool_mode (policy role): "agentic" = the model looks facts up itself with native tool calling
-# (bounded by max_tool_steps model turns); "prefetch" = code fetches the facts, the model only
-# reasons. Use prefetch for models without tool support (e.g. gemma, local models).
+# tool_mode (policy role, default "prefetch"): "prefetch" = code fetches the order, customer, and
+# policy and the model only reasons (1 call); "agentic" = the model looks them up itself with
+# native tool calling, bounded by max_tool_steps model turns. Agentic needs tool support.
 #
 # extra_body: provider-specific fields merged into every request. Reasoning models spend output
 # tokens on thinking, so their max_tokens budgets below are generous and reasoning effort is low.
@@ -91,22 +91,35 @@ providers:
         capabilities: { supports_json_mode: true }
 
 profiles:
+  # Policy tool_mode is "prefetch" by default: every ticket needs the same three lookups (order,
+  # customer, policy), so code fetches them and the policy step is ONE model call (2 per ticket).
+  # The "-agentic" profiles let the model fetch them itself with native tool calling instead
+  # (about 6 calls per ticket); used to demo the agent loop and to compare modes in evals (M7).
+
   # Hosted Gemini on the free tier, sized for day-to-day use. Default profile.
   gemini-dev:
-    router: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    router: { provider: gemini, model: gemini-flash-lite-latest, params: { temperature: 0, max_tokens: 1024 } }
+    policy: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 2048 } }
+
+  gemini-dev-agentic:
+    router: { provider: gemini, model: gemini-flash-lite-latest, params: { temperature: 0, max_tokens: 1024 } }
     policy: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: agentic, max_tool_steps: 4, params: { temperature: 0, max_tokens: 2048 } }
 
   # Primary target configuration. Free-tier daily quota is small; use sparingly.
   gemini:
-    router: { provider: gemini, model: gemini-flash-lite-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
-    policy: { provider: gemini, model: gemini-flash-latest, tool_mode: agentic, max_tool_steps: 4, params: { temperature: 0, max_tokens: 4096 } }
+    router: { provider: gemini, model: gemini-flash-lite-latest, params: { temperature: 0, max_tokens: 1024 } }
+    policy: { provider: gemini, model: gemini-flash-latest, tool_mode: prefetch, params: { temperature: 0, max_tokens: 4096 } }
 
   # Second hosted free option.
   groq:
-    router: { provider: groq, model: openai/gpt-oss-120b, tool_mode: prefetch, params: { temperature: 0, max_tokens: 1024 } }
+    router: { provider: groq, model: openai/gpt-oss-120b, params: { temperature: 0, max_tokens: 1024 } }
+    policy: { provider: groq, model: openai/gpt-oss-120b, tool_mode: prefetch, params: { temperature: 0, max_tokens: 2048 } }
+
+  groq-agentic:
+    router: { provider: groq, model: openai/gpt-oss-120b, params: { temperature: 0, max_tokens: 1024 } }
     policy: { provider: groq, model: openai/gpt-oss-120b, tool_mode: agentic, max_tool_steps: 4, params: { temperature: 0, max_tokens: 2048 } }
 
   # Local development: free, unlimited, offline. Requires `ollama pull qwen3:8b`. (later)
   dev:
-    router: { provider: ollama, model: "qwen3:8b", tool_mode: prefetch }
+    router: { provider: ollama, model: "qwen3:8b" }
     policy: { provider: ollama, model: "qwen3:8b", tool_mode: prefetch }

@@ -292,8 +292,8 @@ In every case:
 
 The Order & Policy Agent supports two modes, selected per model role in config:
 
-- **`agentic`** (default): the model calls the read-only tools itself in a bounded loop (max steps configurable).
-- **`prefetch`**: for models without reliable tool calling, the orchestrator deterministically fetches the order, customer, and policy for the router-extracted `order_id` and passes them in context; the model only reasons and emits the proposal.
+- **`agentic`**: the model calls the read-only tools itself in a bounded loop (max steps configurable). Selected with the `*-agentic` profiles.
+- **`prefetch`** (default): every ticket needs the same three lookups, so code fetches them and the policy step is a single model call (2 calls per ticket instead of about 6). Also the only option for models without reliable tool calling: the orchestrator deterministically fetches the order, customer, and policy for the router-extracted `order_id` and passes them in context; the model only reasons and emits the proposal.
 
 Both modes produce the same `PolicyProposal`, so evals can compare them directly.
 
