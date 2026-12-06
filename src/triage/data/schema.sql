@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS refunds (
     created_at      TEXT NOT NULL        -- ISO datetime
 );
 
+CREATE TABLE IF NOT EXISTS offers (
+    offer_id   TEXT PRIMARY KEY,
+    ticket_id  TEXT NOT NULL UNIQUE,      -- at most one offer per ticket (idempotent)
+    order_id   TEXT REFERENCES orders(order_id),
+    offer_type TEXT NOT NULL CHECK (offer_type IN ('replacement', 'store_credit')),
+    created_at TEXT NOT NULL             -- ISO datetime
+);
+
 CREATE TABLE IF NOT EXISTS audit_events (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id TEXT NOT NULL,

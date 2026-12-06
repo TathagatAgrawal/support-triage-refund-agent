@@ -66,7 +66,7 @@ def test_tool_loop_gathers_facts_then_proposes(executor):
     assert all(c.tools == TOOL_SPECS and c.response_format is None for c in loop_calls)
     assert proposal_call.tools is None and proposal_call.response_format is PolicyProposal
     facts = proposal_call.messages[-1].content
-    assert "HP-200" in facts and "refunds_last_90_days" in facts and "DEF-01" in facts
+    assert "HP-200" in facts and "recent_refunds" in facts and "DEF-01" in facts
 
 
 def test_tool_messages_follow_openai_protocol(executor):

@@ -146,6 +146,18 @@ class OrderInfo(BaseModel):
         """Return the sum of all line-item prices."""
         return sum((item.price for item in self.items), Decimal("0"))
 
+    @property
+    def categories(self) -> list[str]:
+        """Return the distinct item categories, in item order."""
+        return list(dict.fromkeys(item.category for item in self.items))
+
+    def items_for(self, item_ids: list[str]) -> list[OrderItem]:
+        """Return the items with the given IDs, or all items if `item_ids` is empty."""
+        if not item_ids:
+            return list(self.items)
+        wanted = set(item_ids)
+        return [item for item in self.items if item.item_id in wanted]
+
 
 class CustomerInfo(BaseModel):
     """Snapshot of a customer as returned by `get_customer`."""
@@ -154,7 +166,8 @@ class CustomerInfo(BaseModel):
     name: str
     created_at: date
     high_risk: bool
-    refunds_last_90_days: int
+    recent_refunds: int = Field(description="Refunds in the `refund_lookback_days` before today")
+    refund_lookback_days: int
 
 
 class PolicyClause(BaseModel):
@@ -169,10 +182,33 @@ class PolicyClause(BaseModel):
 
 
 class ReturnPolicy(BaseModel):
-    """Policy clauses applicable to a category, as returned by `get_return_policy`."""
+    """Policy clauses for one or more categories, as returned by `get_return_policy`.
 
-    category: str | None
+    Contains every general clause (category None) plus the clauses of each requested category.
+    """
+
+    categories: list[str] = Field(default_factory=list, description="Empty = all categories")
     clauses: list[PolicyClause]
+
+    def return_window_days(self, category: str) -> int | None:
+        """Return the window for `category`: its own clause's window, else the general window."""
+        specific = [
+            c.return_window_days
+            for c in self.clauses
+            if c.category == category and c.return_window_days is not None
+        ]
+        if specific:
+            return max(specific)
+        general = [
+            c.return_window_days
+            for c in self.clauses
+            if c.category is None and c.return_window_days is not None
+        ]
+        return max(general) if general else None
+
+    def is_returnable(self, category: str) -> bool:
+        """Return False if any clause marks `category` as non-returnable."""
+        return not any(c.category == category and not c.returnable for c in self.clauses)
 
 
 # --------------------------------------------------------------------------- agent outputs
@@ -202,6 +238,10 @@ class PolicyProposal(BaseModel):
     eligibility: Eligibility
     primary_action: Action
     proposed_amount: Decimal | None = None
+    item_ids: list[str] = Field(
+        default_factory=list,
+        description="Order items the action concerns (e.g. the defective one); empty = whole order",
+    )
     fallback_action: Action
     reason_code: ReasonCode
     policy_citations: list[str] = Field(default_factory=list)
@@ -286,6 +326,7 @@ class FinalDecision(BaseModel):
     reason_code: ReasonCode
     refund_amount: Decimal | None = None
     refund_id: str | None = None
+    offer_id: str | None = Field(default=None, description="Replacement / store-credit offer ID")
     guardrail_outcome: GuardrailOutcome | None = None
     triggered_rules: list[str] = Field(default_factory=list)
     review: ReviewSummary | None = None

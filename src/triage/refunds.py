@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 from decimal import Decimal
 
-from triage.state import RefundRecord, TicketState
+from triage.state import GuardrailOutcome, RefundRecord, TicketState
+
+AUTO_APPROVER = "auto:G-AUTO-REFUND"
 
 
 def idempotency_key(ticket_id: str, order_id: str, amount: Decimal) -> str:
@@ -19,16 +21,23 @@ def idempotency_key(ticket_id: str, order_id: str, amount: Decimal) -> str:
 
 
 def execute_refund(state: TicketState) -> RefundRecord | None:
-    """Return the refund record for an approved refund proposal, or None if it cannot be executed.
+    """Return the refund record for an approved or auto-approved refund, or None if not executable.
 
-    M1 stub: does not touch the ledger yet (see module docstring).
+    A refund executes only after a human approval (`review`) or a guardrail `auto_ok`
+    (G-AUTO-REFUND). M1 stub: does not touch the ledger yet (see module docstring).
     """
     proposal, order, review = state.proposal, state.order, state.review
-    if proposal is None or order is None or review is None:
+    if proposal is None or order is None:
         return None
-    amount = (
-        review.approved_amount if review.approved_amount is not None else proposal.proposed_amount
+    auto_approved = (
+        state.guardrail_decision is not None
+        and state.guardrail_decision.outcome == GuardrailOutcome.AUTO_OK
     )
+    if review is None and not auto_approved:
+        return None
+    amount = proposal.proposed_amount
+    if review is not None and review.approved_amount is not None:
+        amount = review.approved_amount
     if amount is None:
         return None
     key = idempotency_key(state.ticket_id, order.order_id, amount)
@@ -38,5 +47,5 @@ def execute_refund(state: TicketState) -> RefundRecord | None:
         order_id=order.order_id,
         ticket_id=state.ticket_id,
         amount=amount,
-        approved_by=review.reviewer,
+        approved_by=review.reviewer if review is not None else AUTO_APPROVER,
     )

@@ -1,22 +1,25 @@
 """LangGraph wiring of the triage workflow (spec §3, §7).
 
-Every node writes an audit event (spec §4.2) and every LLM call is recorded in
-`TicketState.llm_trace` (spec §6.6). The approval node is still the M1 stub: it consumes a review
-already present in the state, or otherwise ends the run with status `awaiting_approval`. M5
-replaces it with a real `interrupt()` and a durable SQLite checkpointer.
+Guardrail thresholds come from `config/workflow.yaml`; small low-risk refunds that pass every
+guardrail (`auto_ok`) go straight to the Refund Executor. Every node writes an audit event
+(spec §4.2) and every LLM call is recorded in `TicketState.llm_trace` (spec §6.6).
+
+The approval node is still the M1 stub: it consumes a review already present in the state, or
+otherwise ends the run with status `awaiting_approval`. M5 replaces it with a real `interrupt()`
+and a durable SQLite checkpointer.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from triage import audit, finalizer, guardrails, refunds
+from triage import audit, finalizer, guardrails, refunds, tools
 from triage.agents import order_policy, router
 from triage.llm import GenerationParams, LLMClient, LLMOutputError
 from triage.llm.recording import RecordingClient
@@ -26,10 +29,12 @@ from triage.state import (
     Action,
     GuardrailOutcome,
     Intent,
+    Resolution,
     ReviewDecision,
     TicketState,
     TicketStatus,
 )
+from triage.workflow_config import WorkflowConfig, load_workflow_config
 
 Update = dict[str, Any]
 NodeFn = Callable[[TicketState], tuple[Update, dict[str, Any]]]
@@ -49,10 +54,11 @@ class Deps:
     max_tool_steps: int = order_policy.DEFAULT_MAX_TOOL_STEPS
     router_model: str = "unlabeled"
     policy_model: str = "unlabeled"
+    workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
 
     @classmethod
     def from_profile(cls, conn: sqlite3.Connection, profile: str | None = None) -> Deps:
-        """Build deps with real, rate-limited clients for an LLM profile from `config/llm.yaml`."""
+        """Build deps from `config/llm.yaml` (LLM profile) and `config/workflow.yaml`."""
         clients = build_role_clients(profile)
         return cls(
             conn=conn,
@@ -65,6 +71,7 @@ class Deps:
             max_tool_steps=clients.policy_role.max_tool_steps,
             router_model=clients.router_model,
             policy_model=clients.policy_model,
+            workflow=load_workflow_config(),
         )
 
 
@@ -104,10 +111,17 @@ def _order_policy_node(deps: Deps, llm: RecordingClient) -> NodeFn:
     def node(state: TicketState) -> tuple[Update, dict[str, Any]]:
         """Run the Order & Policy Agent; snapshots for the guardrail are always prefetched."""
         assert state.router_result is not None
+        lookback = deps.workflow.guardrails.repeat_refund_lookback_days
         facts = order_policy.prefetch(
-            deps.conn, state.router_result, state.customer_id, state.submitted_on
+            deps.conn,
+            state.router_result,
+            state.customer_id,
+            state.submitted_on,
+            lookback_days=lookback,
         )
-        executor = order_policy.ToolExecutor(deps.conn, state.customer_id, state.submitted_on)
+        executor = order_policy.ToolExecutor(
+            deps.conn, state.customer_id, state.submitted_on, lookback_days=lookback
+        )
         proposal = None
         summary: dict[str, Any] = {"tool_mode": deps.policy_tool_mode}
         try:
@@ -156,13 +170,18 @@ def _order_policy_node(deps: Deps, llm: RecordingClient) -> NodeFn:
     return node
 
 
-def _guardrail_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
-    """Run the deterministic guardrail engine."""
-    update = {
-        "guardrail_decision": guardrails.evaluate(state),
-        "status": TicketStatus.GUARDRAIL_CHECKED,
-    }
-    return update, {}
+def _guardrail_node(deps: Deps) -> NodeFn:
+    """Build the guardrail node with the configured thresholds."""
+
+    def node(state: TicketState) -> tuple[Update, dict[str, Any]]:
+        """Run the deterministic guardrail engine."""
+        update = {
+            "guardrail_decision": guardrails.evaluate(state, deps.workflow.guardrails),
+            "status": TicketStatus.GUARDRAIL_CHECKED,
+        }
+        return update, {}
+
+    return node
 
 
 def _approval_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
@@ -178,9 +197,23 @@ def _refund_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
     return update, {}
 
 
-def _finalize_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
-    """Assemble the structured FinalDecision."""
-    return {"final_decision": finalizer.finalize(state), "status": TicketStatus.RESOLVED}, {}
+def _finalize_node(deps: Deps) -> NodeFn:
+    """Build the finalize node: assemble the FinalDecision and record any alternative offer."""
+
+    def node(state: TicketState) -> tuple[Update, dict[str, Any]]:
+        """Assemble the structured FinalDecision; record replacement / store-credit offers."""
+        decision = finalizer.finalize(state)
+        if decision.resolution in (Resolution.REPLACEMENT, Resolution.STORE_CREDIT):
+            offer_id = tools.offer_alternative(
+                deps.conn,
+                ticket_id=state.ticket_id,
+                order_id=state.order.order_id if state.order else None,
+                offer_type=decision.resolution.value,
+            )
+            decision = decision.model_copy(update={"offer_id": offer_id})
+        return {"final_decision": decision, "status": TicketStatus.RESOLVED}, {}
+
+    return node
 
 
 def _audited(conn: sqlite3.Connection, name: str, fn: NodeFn) -> Callable[[TicketState], Update]:
@@ -209,10 +242,17 @@ def _after_router(state: TicketState) -> str:
 
 
 def _after_guardrail(state: TicketState) -> str:
-    """Send tickets needing approval to the approval gate; everything else straight to finalize."""
+    """Route to approval, straight to the refund (auto-approved), or to finalize."""
     assert state.guardrail_decision is not None
-    if state.guardrail_decision.outcome == GuardrailOutcome.NEEDS_APPROVAL:
+    outcome = state.guardrail_decision.outcome
+    if outcome == GuardrailOutcome.NEEDS_APPROVAL:
         return "approval"
+    if (
+        outcome == GuardrailOutcome.AUTO_OK
+        and state.proposal is not None
+        and state.proposal.primary_action == Action.REFUND
+    ):
+        return "refund"
     return "finalize"
 
 
@@ -238,10 +278,10 @@ def build_graph(deps: Deps) -> CompiledStateGraph:
     nodes: dict[str, NodeFn] = {
         "router": _router_node(deps, router_llm),
         "order_policy": _order_policy_node(deps, policy_llm),
-        "guardrail": _guardrail_node,
+        "guardrail": _guardrail_node(deps),
         "approval": _approval_node,
         "refund": _refund_node,
-        "finalize": _finalize_node,
+        "finalize": _finalize_node(deps),
     }
     graph = StateGraph(TicketState)
     for name, fn in nodes.items():
@@ -250,7 +290,7 @@ def build_graph(deps: Deps) -> CompiledStateGraph:
     graph.add_edge(START, "router")
     graph.add_conditional_edges("router", _after_router, ["order_policy", "finalize"])
     graph.add_edge("order_policy", "guardrail")
-    graph.add_conditional_edges("guardrail", _after_guardrail, ["approval", "finalize"])
+    graph.add_conditional_edges("guardrail", _after_guardrail, ["approval", "refund", "finalize"])
     graph.add_conditional_edges("approval", _after_approval, ["refund", "finalize", END])
     graph.add_edge("refund", "finalize")
     graph.add_edge("finalize", END)

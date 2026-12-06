@@ -36,8 +36,8 @@ def test_get_customer_counts_recent_refunds(conn):
     """The repeat refunder has two refunds in the 90-day lookback; old refunds are excluded."""
     dan = tools.get_customer(conn, "C-004", as_of=BUSINESS_DATE)
     bob = tools.get_customer(conn, "C-002", as_of=BUSINESS_DATE)
-    assert dan is not None and dan.refunds_last_90_days == 2
-    assert bob is not None and bob.refunds_last_90_days == 0
+    assert dan is not None and dan.recent_refunds == 2
+    assert bob is not None and bob.recent_refunds == 0
 
 
 def test_get_customer_high_risk_flag(conn):

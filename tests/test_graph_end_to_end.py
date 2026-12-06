@@ -62,7 +62,7 @@ def test_refund_request_pauses_for_approval(run, make_ticket):
     assert state.customer is not None and state.customer.customer_id == "C-001"
     assert state.guardrail_decision is not None
     assert state.guardrail_decision.outcome == GuardrailOutcome.NEEDS_APPROVAL
-    assert "G-ANY-REFUND" in state.guardrail_decision.triggered_rules
+    assert state.guardrail_decision.triggered_rules == ["G-THRESHOLD"]  # 149.99 > 50.00 limit
     assert state.refund_record is None
     assert state.final_decision is None
     assert router_llm.remaining == 0 and policy_llm.remaining == 0

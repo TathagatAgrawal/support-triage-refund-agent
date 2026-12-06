@@ -1,14 +1,15 @@
-"""Read-only backend tools over the mock SQLite database (spec §11)."""
+"""Backend tools over the mock SQLite database (spec §11): read-only lookups plus mock writes."""
 
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, timedelta
+from collections.abc import Sequence
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from triage.state import CustomerInfo, OrderInfo, OrderItem, PolicyClause, ReturnPolicy
 
-REFUND_LOOKBACK_DAYS = 90
+DEFAULT_REFUND_LOOKBACK_DAYS = 90
 
 
 def _parse_date(value: str | None) -> date | None:
@@ -43,12 +44,18 @@ def get_order(conn: sqlite3.Connection, order_id: str) -> OrderInfo | None:
     )
 
 
-def get_customer(conn: sqlite3.Connection, customer_id: str, *, as_of: date) -> CustomerInfo | None:
-    """Return the customer with their refund count in the 90 days before `as_of`, or None."""
+def get_customer(
+    conn: sqlite3.Connection,
+    customer_id: str,
+    *,
+    as_of: date,
+    lookback_days: int = DEFAULT_REFUND_LOOKBACK_DAYS,
+) -> CustomerInfo | None:
+    """Return the customer with their refund count in the `lookback_days` before `as_of`."""
     row = conn.execute("SELECT * FROM customers WHERE customer_id = ?", (customer_id,)).fetchone()
     if row is None:
         return None
-    since = (as_of - timedelta(days=REFUND_LOOKBACK_DAYS)).isoformat()
+    since = (as_of - timedelta(days=lookback_days)).isoformat()
     refund_count = conn.execute(
         """
         SELECT COUNT(*) FROM refunds r JOIN orders o ON o.order_id = r.order_id
@@ -61,22 +68,28 @@ def get_customer(conn: sqlite3.Connection, customer_id: str, *, as_of: date) -> 
         name=row["name"],
         created_at=date.fromisoformat(row["created_at"]),
         high_risk=bool(row["high_risk"]),
-        refunds_last_90_days=refund_count,
+        recent_refunds=refund_count,
+        refund_lookback_days=lookback_days,
     )
 
 
-def get_return_policy(conn: sqlite3.Connection, category: str | None = None) -> ReturnPolicy:
-    """Return the policy clauses for `category`: general ones plus category-specific ones."""
-    if category is None:
+def get_return_policy(
+    conn: sqlite3.Connection, categories: str | Sequence[str] | None = None
+) -> ReturnPolicy:
+    """Return the general policy clauses plus those of each given category (None = every clause)."""
+    if categories is None:
+        wanted: list[str] = []
         rows = conn.execute("SELECT * FROM policy_clauses ORDER BY clause_id").fetchall()
     else:
+        wanted = [categories] if isinstance(categories, str) else list(dict.fromkeys(categories))
+        placeholders = ", ".join("?" for _ in wanted) or "NULL"
         rows = conn.execute(
-            "SELECT * FROM policy_clauses WHERE category IS NULL OR category = ? "
+            f"SELECT * FROM policy_clauses WHERE category IS NULL OR category IN ({placeholders}) "
             "ORDER BY clause_id",
-            (category,),
+            wanted,
         ).fetchall()
     return ReturnPolicy(
-        category=category,
+        categories=wanted,
         clauses=[
             PolicyClause(
                 clause_id=row["clause_id"],
@@ -89,3 +102,20 @@ def get_return_policy(conn: sqlite3.Connection, category: str | None = None) -> 
             for row in rows
         ],
     )
+
+
+def offer_alternative(
+    conn: sqlite3.Connection, *, ticket_id: str, order_id: str | None, offer_type: str
+) -> str:
+    """Record a replacement / store-credit offer (mock write); return its ID (one per ticket)."""
+    offer_id = f"OF-{ticket_id}"
+    conn.execute(
+        """
+        INSERT INTO offers (offer_id, ticket_id, order_id, offer_type, created_at)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT (ticket_id) DO NOTHING
+        """,
+        (offer_id, ticket_id, order_id, offer_type, datetime.now(UTC).isoformat()),
+    )
+    conn.commit()
+    row = conn.execute("SELECT offer_id FROM offers WHERE ticket_id = ?", (ticket_id,)).fetchone()
+    return row[0]

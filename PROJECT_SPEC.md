@@ -214,6 +214,7 @@ class PolicyProposal(BaseModel):
     eligibility: Literal["eligible", "ineligible", "exception_needed", "unknown"]
     primary_action: Action           # refund | replacement | store_credit | explain_policy | order_status_update | none
     proposed_amount: Decimal | None
+    item_ids: list[str]              # items the action concerns (e.g. the defective one); [] = whole order
     fallback_action: Action          # applied if a reviewer rejects the primary action
     reason_code: ReasonCode          # enum, e.g. DEFECTIVE_IN_WINDOW, OUTSIDE_WINDOW, NON_RETURNABLE
     policy_citations: list[str]      # policy clause IDs, e.g. ["RET-30D", "DEF-01"]
@@ -416,16 +417,21 @@ The guardrail engine is a pure function: `evaluate(state) -> GuardrailDecision`.
 
 | Rule ID | Condition | Outcome |
 | --- | --- | --- |
-| `G-AMOUNT-CAP` | Refund amount missing, ≤ 0, or > order total (LLM over- or under-specified). `PolicyProposal` validation also rejects a refund with no positive amount, so the model is re-asked first | **blocked** |
-| `G-ORDER-MISMATCH` | Order not found, or doesn't belong to the ticket's customer (defense in depth; the order check normally catches this first) | **blocked** |
-| `G-THRESHOLD` | Refund amount > `auto_refund_limit` (config, default `$50`) | **needs_approval** |
-| `G-WINDOW` | Refund proposed but eligibility ≠ `eligible` (e.g. `exception_needed` outside the window) | **needs_approval** |
-| `G-RISK-FLAG` | Customer account has a high-risk flag | **needs_approval** |
-| `G-REPEAT` | ≥ `repeat_refund_limit` (config, default 2) refunds for this customer in the last 90 days | **needs_approval** |
-| `G-RISK-SIGNAL` | Intake flagged `injection_attempt`, `chargeback_threat`, or `legal_threat` (tone alone is not a risk signal) | **needs_approval** |
-| `G-UNKNOWN` | Eligibility = `unknown`, or an LLM stage failed validation | **needs_approval** |
-| `G-AUTO-REFUND` | Refund with none of the rules above triggered: amount ≤ limit, eligible, low-risk customer | **auto_ok**, executes without review |
-| `G-SAFE` | Non-monetary action (order status, policy explanation) with no rule triggered | **auto_ok** |
+| `G-ORDER-MISMATCH` | Order not found, or doesn't belong to the ticket's customer (defense in depth; the order check normally catches this first). No further refund rules run | **blocked** |
+| `G-ITEM-MISMATCH` | The proposal names an `item_id` that is not on the order | **blocked** |
+| `G-AMOUNT-CAP` | Refund amount (reviewer-edited if any) missing, ≤ 0, or > the total of the refunded items (`item_ids`, or the whole order). `PolicyProposal` validation also rejects a refund with no positive amount, so the model is re-asked first | **blocked** |
+| `G-THRESHOLD` | Refund amount > `auto_refund_limit` (config, default `$50`; inclusive limit) | **needs_approval** |
+| `G-WINDOW` | Model eligibility ≠ `eligible`, **or code finds** a refunded item outside its category's return window (days since delivery vs. the category clause, else the general clause), or the order is undelivered / the window can't be verified | **needs_approval** |
+| `G-NON-RETURNABLE` | A refunded item's category is marked non-returnable (e.g. gift cards) | **needs_approval** |
+| `G-RISK-FLAG` | Customer account has a high-risk flag (or the customer record is missing) | **needs_approval** |
+| `G-REPEAT` | ≥ `repeat_refund_limit` (default 2) refunds for this customer in the last `repeat_refund_lookback_days` (default 90) | **needs_approval** |
+| `G-RISK-SIGNAL` | Intake flagged a signal listed in `risk_signals_requiring_review` (default `injection_attempt`, `chargeback_threat`, `legal_threat`; tone alone is not a risk signal) | **needs_approval** |
+| `G-UNKNOWN` | No valid proposal (LLM stage failed validation) or eligibility = `unknown` | **needs_approval** |
+| `G-COMPENSATION` | Primary action is `replacement` or `store_credit` (costs money but has no amount to check) | **needs_approval** |
+| `G-AUTO-REFUND` | Refund with none of the rules above triggered: amount ≤ limit, eligible per model **and** code, returnable, low-risk customer | **auto_ok**, executes without review |
+| `G-SAFE` | Non-monetary action (order status, policy explanation, none) with no rule triggered | **auto_ok** |
+
+**The guardrail doesn't take the model's word on checkable facts.** Return windows and returnability are recomputed from the order's delivery date and the policy clauses, per refunded item, so a model that wrongly says "eligible" cannot trigger an auto-refund. Mixed-category orders are handled per item: the prefetched policy contains the clauses of every category in the order.
 
 **Low-risk customer** means: no high-risk flag, below the repeat-refund limit, and no risk signals on the ticket.
 
@@ -536,6 +542,7 @@ class FinalDecision(BaseModel):
     reason_code: ReasonCode
     refund_amount: Decimal | None    # amount actually refunded (reviewer-edited if applicable)
     refund_id: str | None            # ledger entry, only if a refund executed
+    offer_id: str | None             # recorded replacement / store-credit offer, if any
     guardrail_outcome: Literal["auto_ok", "needs_approval", "blocked"]
     triggered_rules: list[str]
     review: ReviewSummary | None     # decision, reviewer, override applied?, amount edited?
@@ -562,10 +569,10 @@ For demos, the CLI can render a `FinalDecision` as a human-readable summary with
 | Tool | Mode | Used by | Description |
 | --- | --- | --- | --- |
 | `get_order(order_id)` | read | Order & Policy | Items, prices, order and delivery dates, shipment status |
-| `get_customer(customer_id)` | read | Order & Policy | Account age, risk flag, refund history |
-| `get_return_policy(category?)` | read | Order & Policy | Return window, defective-item rules, non-returnable categories, clause IDs |
+| `get_customer(customer_id)` | read | Order & Policy | Account age, risk flag, refunds in the lookback window (in agentic mode the model's tool takes no ID: it is bound to the ticket's customer) |
+| `get_return_policy(categories?)` | read | Order & Policy | General clauses plus each category's clauses: return windows, defective-item rules, non-returnable categories, clause IDs |
 | `issue_refund(order_id, amount, key)` | **write** | Refund Executor only | Records a refund in the ledger (idempotent) |
-| `offer_alternative(type, details)` | write (mock) | Decision Finalizer | Records a replacement / store-credit offer |
+| `offer_alternative(ticket, order, type)` | write (mock) | Finalize node | Records a replacement / store-credit offer in `offers` (one per ticket, idempotent) |
 
 All backends are mocked with seeded SQLite data so runs are reproducible. Tool schemas are defined once in the project's neutral `ToolSpec` format and translated per provider by the LLM adapters.
 
@@ -581,6 +588,7 @@ erDiagram
     TICKET }o--o| ORDER : references
     TICKET ||--o{ AUDIT_EVENT : logs
     TICKET ||--o| REFUND : "may produce"
+    TICKET ||--o| OFFER : "may produce"
     ORDER ||--o{ REFUND : "refunded via"
 
     CUSTOMER {
@@ -617,6 +625,13 @@ erDiagram
         string ticket_id FK
         decimal amount
         string approved_by
+        datetime created_at
+    }
+    OFFER {
+        string offer_id PK
+        string ticket_id UK
+        string order_id FK
+        string offer_type
         datetime created_at
     }
     AUDIT_EVENT {

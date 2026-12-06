@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M4 — Guardrails + finalizer (next) |
-| **Overall** | M1–M3 done; agentic tool calling verified live on Gemini and Groq (opt-in profiles; default is prefetch); 109 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M5 — Pause / resume (next) |
+| **Overall** | M1–M4 done; 154 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -19,8 +19,8 @@
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
 1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
-2. M4: `config/workflow.yaml` + loader; full guardrail rules incl. `G-AUTO-REFUND` / `G-RISK-SIGNAL` / `G-THRESHOLD` (remove `G-ANY-REFUND`); route `auto_ok` refunds to the Refund Executor in `graph.py`; `tests/test_guardrails.py`, `tests/test_finalizer.py`.
-3. M5: order check + ask-customer pause (the router already reads `customer_replies`), approval `interrupt()` with amount edit, SQLite checkpointer, CLI.
+2. M5: order check node + ask-customer pause (router already reads `customer_replies`; `intake.max_order_id_requests` is in config), approval `interrupt()` with amount edit (re-run `guardrails.evaluate` on the edited amount and reject `G-AMOUNT-CAP`), SQLite checkpointer, CLI.
+3. M6: refund ledger writes in `refunds.py` (both approved and auto-approved refunds).
 4. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
@@ -88,15 +88,16 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] Agentic mode verified live on Gemini and Groq (6 calls per ticket); then **default switched back to `prefetch`** (2 calls per ticket) with opt-in `gemini-dev-agentic` / `groq-agentic` profiles
 - [x] Tests: `test_agentic_policy.py`, `test_audit_and_trace.py`, `test_router_intake.py`
 
-### M4 — Guardrails + finalizer
+### M4 — Guardrails + finalizer ✅
 
-- [ ] `config/workflow.yaml` + typed loader: `guardrails.auto_refund_limit` (default 50.00), `repeat_refund_limit`, `repeat_refund_lookback_days`, `risk_signals_requiring_review`; `intake.max_order_id_requests` — §8.2
-- [ ] `guardrails.py`: pure `evaluate(state, config) -> GuardrailDecision`, all rules in §8.1 (remove M1's `G-ANY-REFUND`; add `G-THRESHOLD`, `G-WINDOW`, `G-RISK-FLAG`, `G-REPEAT`, `G-RISK-SIGNAL`, `G-AMOUNT-CAP`, `G-AUTO-REFUND`), precedence `blocked > needs_approval > auto_ok`, record all triggered rule IDs
-- [ ] `graph.py`: route `auto_ok` + `primary_action = refund` to the Refund Executor (auto-refund path; no review)
-- [ ] Mixed-category orders: prefetch policy clauses for **every** category in the order (today only `items[0].category`); let the proposal name the affected `item_ids` and cap the refund at those items' total; add a mixed-category seed order (e.g. electronics + apparel, delivered between 30 and 60 days ago) as a test/eval case
-- [ ] `tests/test_guardrails.py`: one test per rule + precedence + auto-refund boundary (exactly at the limit) + invalid-LLM-output → `G-UNKNOWN`
-- [ ] `finalizer.py`: resolution logic table in §10; calls `offer_alternative` where relevant
-- [ ] `tests/test_finalizer.py`: every row of the resolution table
+- [x] `config/workflow.yaml` + `triage/workflow_config.py` (strict loader): `auto_refund_limit`, `repeat_refund_limit`, `repeat_refund_lookback_days`, `risk_signals_requiring_review`, `intake.max_order_id_requests`; `Deps.workflow` — §8.2
+- [x] `guardrails.py`: pure `evaluate(state, GuardrailConfig)`, all rules in §8.1 (`G-ANY-REFUND` removed; added `G-THRESHOLD`, `G-WINDOW` with **code-computed windows per item**, `G-NON-RETURNABLE`, `G-ITEM-MISMATCH`, `G-RISK-SIGNAL`, `G-COMPENSATION`, `G-AUTO-REFUND`); considers a reviewer-edited amount (ready for M5 re-check)
+- [x] `graph.py`: `auto_ok` refunds go straight to the Refund Executor (`approved_by = "auto:G-AUTO-REFUND"`)
+- [x] Mixed-category orders: prefetch policy for every category; `PolicyProposal.item_ids`; refund capped at the selected items' total; seed order `ORD-1100` (C-007: speaker electronics out of window + scarf apparel in window)
+- [x] `CustomerInfo.recent_refunds` / `refund_lookback_days` (lookback from config) replace `refunds_last_90_days`
+- [x] Finalize node records replacement / store-credit offers via `tools.offer_alternative` (`offers` table, one per ticket); `FinalDecision.offer_id`
+- [x] Tests: `test_guardrails.py` (every rule, limit boundary, config override, mixed-category cases, precedence), `test_finalizer.py` (every table row), `test_auto_refund_and_offers.py`
+- [x] Live check (prefetch, both providers): valid proposals with `item_ids: ["IT-1042-1"]`, refund 149.99, `G-THRESHOLD` → needs approval; 2 LLM calls per ticket, ~1.6–1.9 s
 
 ### M5 — Pause / resume
 
@@ -165,6 +166,9 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Agent tools are least-privilege: `get_customer` has no ID parameter; `get_order` hides other customers' orders (same error as "not found") | The model can't read data outside the ticket's customer |
 | 2026-12-06 | Guardrail snapshots (order/customer/policy) are always prefetched by code, even in agentic mode | Safety checks must not depend on the model's tool choices |
 | 2026-12-06 | `ToolCall.provider_extra` keeps unknown wire fields and echoes them back | Gemini requires its `thought_signature` on the next turn; stays provider-agnostic |
+| 2026-12-06 | Guardrail recomputes return windows and returnability in code, per refunded item; auto-refund requires model **and** code to agree | Don't trust the model on checkable facts; a wrong "eligible" can't trigger an auto-refund |
+| 2026-12-06 | New rules `G-NON-RETURNABLE`, `G-ITEM-MISMATCH`, `G-COMPENSATION` (replacement / store credit need approval) beyond the original spec list | Gaps found while implementing M4 |
+| 2026-12-06 | Offers are recorded by the finalize node (`offers` table); `finalizer.finalize` stays pure | Keep the resolution logic side-effect free and unit-testable |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
@@ -181,6 +185,11 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — M4 guardrails + finalizer
+
+- Implemented M4 (see checklist); 154 unit tests green. User ran the live prefetch check: Gemini and Groq both fill `item_ids` correctly unprompted beyond the schema hint; first live run with the new rules (`G-THRESHOLD` instead of `G-ANY-REFUND`).
+- Seed data gained C-007 / ORD-1100 (mixed-category order).
 
 ### 2026-12-06 — M3 agents
 

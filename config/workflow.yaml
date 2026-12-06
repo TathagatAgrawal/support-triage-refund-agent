@@ -1,0 +1,16 @@
+# Workflow settings that are not about LLMs (spec §8.2). Validated by `triage.workflow_config`;
+# unknown keys are errors. Eval runs record which values they used.
+
+guardrails:
+  # Refunds at or below this amount complete automatically, without review, when the customer is
+  # low-risk and code confirms the item is returnable and within its return window.
+  auto_refund_limit: 50.00
+  # A customer with this many refunds in the lookback window is no longer low-risk.
+  repeat_refund_limit: 2
+  repeat_refund_lookback_days: 90
+  # Intake risk signals that force human review of any refund. Tone alone (angry_tone) does not.
+  risk_signals_requiring_review: [injection_attempt, chargeback_threat, legal_threat]
+
+intake:
+  # Times the workflow asks the customer for a missing / invalid order ID before escalating (M5).
+  max_order_id_requests: 2
