@@ -34,7 +34,7 @@ def _refund_amount_ok(state: TicketState) -> bool:
 
 
 def evaluate(state: TicketState) -> GuardrailDecision:
-    """Apply the guardrail rules to the state and return the most severe outcome with all triggered rules."""
+    """Apply the rules; return the most severe outcome along with every triggered rule."""
     triggered: list[tuple[str, GuardrailOutcome]] = []
     proposal = state.proposal
 

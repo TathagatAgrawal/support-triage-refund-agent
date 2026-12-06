@@ -99,7 +99,7 @@ def test_full_graph_pauses_refund_for_approval(profile):
 
 @pytest.mark.parametrize("profile", PROFILES)
 def test_tool_calling_round_trip(profile):
-    """The policy model can request a tool call through the adapter (needed for agentic mode, M3)."""
+    """The policy model can request a tool call through the adapter (needed for agentic mode)."""
     _require_key(profile)
     clients = build_role_clients(profile)
     if not clients.policy.capabilities.supports_tools:
@@ -115,7 +115,9 @@ def test_tool_calling_round_trip(profile):
     )
     response = clients.policy.generate(
         [
-            Message(role="system", content="Use the get_order tool to look up orders before answering."),
+            Message(
+                role="system", content="Use the get_order tool to look up orders before answering."
+            ),
             Message(role="user", content="What is the status of order ORD-1042?"),
         ],
         tools=[tool],

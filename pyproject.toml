@@ -37,7 +37,7 @@ dev = [
 ]
 
 [tool.ruff]
-line-length = 110
+line-length = 100
 target-version = "py312"
 extend-exclude = ["*.md"]  # keep hand-aligned code snippets in docs untouched
 

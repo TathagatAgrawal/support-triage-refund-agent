@@ -1,4 +1,4 @@
-"""Adapter for any OpenAI-compatible Chat Completions endpoint (Gemini, Groq, OpenRouter, Ollama, ...).
+"""Adapter for any OpenAI-compatible Chat Completions endpoint (Gemini, Groq, OpenRouter, Ollama).
 
 Translates the project's neutral message/tool types to the `/chat/completions` wire format and back.
 It performs exactly one HTTP request per `generate` call; retries and rate limiting are handled by
@@ -33,7 +33,7 @@ _ERROR_SNIPPET_CHARS = 500
 
 
 def inline_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Return `schema` with every local `$ref` to `$defs` inlined, since some providers reject `$ref`."""
+    """Return `schema` with local `$ref`s to `$defs` inlined; some providers reject `$ref`."""
     defs = schema.get("$defs", {})
 
     def resolve(node: Any) -> Any:
@@ -80,18 +80,20 @@ def _tool_to_wire(tool: ToolSpec) -> dict[str, Any]:
 
 
 def _parse_tool_call(raw: dict[str, Any]) -> ToolCall:
-    """Translate one wire tool call to a neutral `ToolCall`, failing loudly on unparseable arguments."""
+    """Translate a wire tool call to a neutral `ToolCall`; fail loudly on unparseable arguments."""
     function = raw.get("function", {})
     arguments = function.get("arguments") or "{}"
     try:
         parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
     except json.JSONDecodeError as exc:
-        raise LLMOutputError(f"Tool call {function.get('name')!r} has invalid JSON arguments") from exc
+        raise LLMOutputError(
+            f"Tool call {function.get('name')!r} has invalid JSON arguments"
+        ) from exc
     return ToolCall(id=raw.get("id", ""), name=function.get("name", ""), arguments=parsed or {})
 
 
 def _retry_after(response: httpx.Response) -> float | None:
-    """Extract the suggested wait from a 429: `Retry-After` header, else Gemini's `retryDelay` in the body."""
+    """Return a 429's suggested wait: `Retry-After` header, else Gemini's body `retryDelay`."""
     header = response.headers.get("retry-after")
     if header:
         try:
@@ -122,7 +124,10 @@ class OpenAICompatibleClient:
         self.extra_body = dict(extra_body or {})
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = httpx.Client(
-            base_url=base_url.rstrip("/") + "/", headers=headers, timeout=timeout_s, transport=transport
+            base_url=base_url.rstrip("/") + "/",
+            headers=headers,
+            timeout=timeout_s,
+            transport=transport,
         )
 
     def close(self) -> None:
@@ -173,7 +178,9 @@ class OpenAICompatibleClient:
         params: GenerationParams | None = None,
     ) -> LLMResponse:
         """Send one Chat Completions request and return the normalized response."""
-        body = self.build_request_body(messages, tools=tools, response_format=response_format, params=params)
+        body = self.build_request_body(
+            messages, tools=tools, response_format=response_format, params=params
+        )
         started = time.perf_counter()
         try:
             response = self._http.post("chat/completions", json=body)
@@ -192,7 +199,8 @@ class OpenAICompatibleClient:
         snippet = response.text[:_ERROR_SNIPPET_CHARS]
         if response.status_code == 429:
             raise RateLimitedError(
-                f"{self.model}: rate limited by provider: {snippet}", retry_after=_retry_after(response)
+                f"{self.model}: rate limited by provider: {snippet}",
+                retry_after=_retry_after(response),
             )
         retryable = response.status_code >= 500
         raise ProviderError(
@@ -205,7 +213,9 @@ class OpenAICompatibleClient:
         """Translate a Chat Completions response body to an `LLMResponse`."""
         choices = data.get("choices") or []
         if not choices:
-            raise ProviderError(f"{self.model}: response has no choices: {str(data)[:_ERROR_SNIPPET_CHARS]}")
+            raise ProviderError(
+                f"{self.model}: response has no choices: {str(data)[:_ERROR_SNIPPET_CHARS]}"
+            )
         choice = choices[0]
         message = choice.get("message") or {}
         usage = data.get("usage") or {}

@@ -8,7 +8,8 @@ Strategy by adapter capability (the adapter sets the wire-level `response_format
 | JSON mode only      | Adds the JSON Schema to the system prompt                    |
 | Neither             | Adds the JSON Schema to the system prompt; extracts JSON     |
 
-Every response is validated with Pydantic. On failure the invalid output and the validation error are
+Every response is validated with Pydantic. On failure the invalid output and the validation error
+are
 fed back to the model and it retries, up to `max_retries` times; then `LLMOutputError` is raised.
 """
 
@@ -63,7 +64,9 @@ def _with_schema_in_prompt(messages: list[Message], schema: type[BaseModel]) -> 
     """Append schema instructions to the first system message, or prepend one if there is none."""
     instructions = schema_instructions(schema)
     if messages and messages[0].role == "system":
-        first = messages[0].model_copy(update={"content": f"{messages[0].content}\n\n{instructions}"})
+        first = messages[0].model_copy(
+            update={"content": f"{messages[0].content}\n\n{instructions}"}
+        )
         return [first, *messages[1:]]
     return [Message(role="system", content=instructions), *messages]
 
@@ -91,7 +94,7 @@ def generate_structured_result[T: BaseModel](
     params: GenerationParams | None = None,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> StructuredResult[T]:
-    """Call `llm` until it returns valid `schema` output (or retries run out); include cost metadata."""
+    """Call `llm` until it returns valid `schema` output (or runs out of retries), with costs."""
     conversation = list(messages)
     if not llm.capabilities.supports_json_schema:
         conversation = _with_schema_in_prompt(conversation, schema)
@@ -123,7 +126,9 @@ def generate_structured_result[T: BaseModel](
             continue
         return StructuredResult(value=value, attempts=attempt, usage=usage, latency_ms=latency_ms)
 
-    raise LLMOutputError(f"No valid {schema.__name__} after {max_retries + 1} attempts: {last_error}")
+    raise LLMOutputError(
+        f"No valid {schema.__name__} after {max_retries + 1} attempts: {last_error}"
+    )
 
 
 def generate_structured[T: BaseModel](
@@ -134,5 +139,7 @@ def generate_structured[T: BaseModel](
     params: GenerationParams | None = None,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> T:
-    """Call `llm` until it returns valid `schema` output; raise `LLMOutputError` if retries run out."""
-    return generate_structured_result(llm, messages, schema, params=params, max_retries=max_retries).value
+    """Call `llm` until it returns valid `schema` output; raise `LLMOutputError` on failure."""
+    return generate_structured_result(
+        llm, messages, schema, params=params, max_retries=max_retries
+    ).value

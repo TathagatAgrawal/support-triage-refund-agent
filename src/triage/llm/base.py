@@ -1,6 +1,7 @@
 """Provider-agnostic LLM interface, neutral message/tool types, and LLM-layer errors (spec §6.2).
 
-Agents depend only on these types. Each adapter translates them to and from a provider's wire format.
+Agents depend only on these types. Each adapter translates them to and from a provider's wire
+format.
 """
 
 from __future__ import annotations
@@ -23,7 +24,9 @@ class Message(BaseModel):
 
     role: Literal["system", "user", "assistant", "tool"]
     content: str
-    tool_call_id: str | None = Field(default=None, description="For role=tool: the call being answered")
+    tool_call_id: str | None = Field(
+        default=None, description="For role=tool: the call being answered"
+    )
     tool_calls: list[ToolCall] = Field(default_factory=list, description="For role=assistant")
 
 
@@ -56,7 +59,7 @@ class GenerationParams(BaseModel):
 
 
 class Capabilities(BaseModel):
-    """What an adapter's backing model supports; drives the structured-output strategy (spec §6.3)."""
+    """What an adapter's model supports; drives the structured-output strategy (spec §6.3)."""
 
     supports_tools: bool = False
     supports_json_schema: bool = False

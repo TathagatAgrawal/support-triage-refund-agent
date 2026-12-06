@@ -1,6 +1,7 @@
 """Decision Finalizer: deterministically assemble the structured `FinalDecision` (spec §10).
 
-Implements the resolution table from the spec. M4 adds `offer_alternative` side effects and full tests.
+Implements the resolution table from the spec. M4 adds `offer_alternative` side effects and full
+tests.
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def _review_summary(state: TicketState) -> ReviewSummary | None:
 
 
 def _chosen_action(state: TicketState) -> Action:
-    """Return the action to apply: primary unless a reviewer rejected it (then override or fallback)."""
+    """Return the action to apply: primary, unless rejected (then the override or the fallback)."""
     assert state.proposal is not None
     review = state.review
     if review is not None and review.decision == ReviewDecision.REJECT:

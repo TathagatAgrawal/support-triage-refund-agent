@@ -44,7 +44,7 @@ class Deps:
 
     @classmethod
     def from_profile(cls, conn: sqlite3.Connection, profile: str | None = None) -> Deps:
-        """Build dependencies with real, rate-limited clients for an LLM profile from `config/llm.yaml`."""
+        """Build deps with real, rate-limited clients for an LLM profile from `config/llm.yaml`."""
         clients = build_role_clients(profile)
         return cls(
             conn=conn,
@@ -84,7 +84,9 @@ def _order_policy_node(deps: Deps):
     def node(state: TicketState) -> Update:
         """Run the Order & Policy Agent in prefetch mode."""
         assert state.router_result is not None
-        facts = order_policy.prefetch(deps.conn, state.router_result, state.customer_id, state.submitted_on)
+        facts = order_policy.prefetch(
+            deps.conn, state.router_result, state.customer_id, state.submitted_on
+        )
         try:
             proposal = order_policy.assess(
                 deps.policy_llm,
@@ -117,7 +119,7 @@ def _guardrail_node(state: TicketState) -> Update:
 
 
 def _approval_node(state: TicketState) -> Update:
-    """Stub approval gate: pass through if a review is present, otherwise mark as awaiting approval."""
+    """Stub approval gate: pass through if a review is present, else mark awaiting approval."""
     if state.review is None:
         return {"status": TicketStatus.AWAITING_APPROVAL}
     return {}

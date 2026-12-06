@@ -1,6 +1,6 @@
 """Client-side rate limiting and retries for hosted LLM quotas (spec §6.7).
 
-- Minute limits (rpm/tpm) are enforced with a sliding 60-second window: callers WAIT for a free slot.
+- Minute limits (rpm/tpm) use a sliding 60-second window: callers WAIT for a free slot.
 - Daily limits (rpd/tpd) are enforced against counters persisted in SQLite: callers FAIL FAST with
   `QuotaExhaustedError`. Days roll over at midnight in the provider's quota timezone.
 - Only `safety_margin` of each limit is used.
@@ -141,7 +141,7 @@ class RateLimiter:
         return self._store.get(self.provider, self.model, self.day())
 
     def acquire(self, estimated_tokens: int) -> Reservation:
-        """Admit one request: fail fast on daily limits, otherwise wait until the minute window allows it."""
+        """Admit one request: fail fast on daily limits, else wait for room in the minute window."""
         with self._lock:
             day = self.day()
             self._check_daily(day, estimated_tokens)
@@ -168,9 +168,13 @@ class RateLimiter:
         where = f"{self.provider}/{self.model}"
         resets = f"resets at midnight {self._tz.key}"
         if self.rpd is not None and requests + 1 > self.rpd:
-            raise QuotaExhaustedError(f"{where}: daily request budget {self.rpd} used up ({resets})")
+            raise QuotaExhaustedError(
+                f"{where}: daily request budget {self.rpd} used up ({resets})"
+            )
         if self.tpd is not None and tokens + estimated_tokens > self.tpd:
-            raise QuotaExhaustedError(f"{where}: daily token budget {self.tpd} would be exceeded ({resets})")
+            raise QuotaExhaustedError(
+                f"{where}: daily token budget {self.tpd} would be exceeded ({resets})"
+            )
 
     def _minute_wait(self, estimated_tokens: int) -> float:
         """Return seconds to wait before the minute window admits the request (0 = go now)."""
@@ -215,7 +219,7 @@ class RateLimitedClient:
         max_backoff_s: float = 60.0,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        """Wrap `inner`; retry at most `max_retries` times, never waiting longer than `max_backoff_s`."""
+        """Wrap `inner`; retry up to `max_retries` times, never waiting over `max_backoff_s`."""
         self.inner = inner
         self.limiter = limiter
         self.capabilities = inner.capabilities
@@ -252,13 +256,14 @@ class RateLimitedClient:
             return response
 
     def _backoff(self, attempt: int, exc: ProviderError) -> float:
-        """Return how long to wait before retrying, or raise if the provider wants an unreasonable wait."""
+        """Return the wait before retrying; raise if the provider asks for an unreasonable wait."""
         suggested = exc.retry_after if isinstance(exc, RateLimitedError) else None
         wait = suggested if suggested is not None else self._backoff_base_s * (2**attempt)
         if wait > self._max_backoff_s:
             raise QuotaExhaustedError(
                 f"{self.limiter.provider}/{self.limiter.model}: provider asked to wait {wait:.0f}s "
-                f"(over max_backoff_s={self._max_backoff_s:.0f}); the provider-side quota is likely "
+                f"(over max_backoff_s={self._max_backoff_s:.0f}); the provider-side quota is "
+                "likely "
                 "exhausted"
             ) from exc
         return wait

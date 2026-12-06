@@ -1,4 +1,4 @@
-"""Deterministic fake `LLMClient` for tests and CI: replays scripted responses, never touches a network."""
+"""Deterministic fake `LLMClient` for tests and CI: replays scripted responses, no network."""
 
 from __future__ import annotations
 

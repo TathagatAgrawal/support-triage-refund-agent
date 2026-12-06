@@ -26,7 +26,9 @@ def execute_refund(state: TicketState) -> RefundRecord | None:
     proposal, order, review = state.proposal, state.order, state.review
     if proposal is None or order is None or review is None:
         return None
-    amount = review.approved_amount if review.approved_amount is not None else proposal.proposed_amount
+    amount = (
+        review.approved_amount if review.approved_amount is not None else proposal.proposed_amount
+    )
     if amount is None:
         return None
     key = idempotency_key(state.ticket_id, order.order_id, amount)

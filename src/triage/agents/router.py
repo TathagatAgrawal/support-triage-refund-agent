@@ -28,7 +28,7 @@ def route(
     params: GenerationParams | None = None,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> RouterResult:
-    """Classify a ticket and return a validated `RouterResult` (raises `LLMOutputError` on bad output)."""
+    """Classify a ticket into a validated `RouterResult`; raise `LLMOutputError` on bad output."""
     messages = [
         Message(role="system", content=SYSTEM_PROMPT),
         Message(role="user", content=f"<ticket>\n{customer_message}\n</ticket>"),

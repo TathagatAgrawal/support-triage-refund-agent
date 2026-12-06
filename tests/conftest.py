@@ -26,7 +26,9 @@ def conn() -> Iterator[sqlite3.Connection]:
 def make_ticket() -> Callable[..., TicketState]:
     """Return a factory that builds a `TicketState` dated on the reference business date."""
 
-    def factory(message: str, customer_id: str = "C-001", ticket_id: str = "TKT-0001") -> TicketState:
+    def factory(
+        message: str, customer_id: str = "C-001", ticket_id: str = "TKT-0001"
+    ) -> TicketState:
         """Build a ticket for `customer_id` with the given message."""
         return TicketState(
             ticket_id=ticket_id,

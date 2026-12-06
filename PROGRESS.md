@@ -143,6 +143,7 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | LLM output failures fail safe: invalid router output → `escalate`; invalid policy output → `proposal=None` → `G-UNKNOWN` → human review | Spec §6.3 fail-safe principle |
 | 2026-12-06 | M1 approval gate is a stub: consumes a `review` pre-set on the state, otherwise ends with `awaiting_approval` | Lets M1 test both review paths before M5 adds `interrupt()` |
 | 2026-12-06 | Ruff `D` (pydocstyle, google) rules enforce docstrings everywhere; ruff excludes `*.md` | Enforces repo convention in CI; ruff would otherwise reformat code snippets in the spec |
+| 2026-12-06 | Max line length 100 (was 110): enforced by `ruff format --check` (code) and `ruff check` E501 (docstrings, comments, strings) in CI | User preference |
 | 2026-12-06 | Google Gemini is the primary hosted LLM, reached via its OpenAI-compatible endpoint; Ollama for local dev; Groq/OpenRouter as optional free alternatives. Code stays provider-agnostic | User choice; one OpenAI-compatible adapter covers all of them |
 | 2026-12-06 | Bring-up order: Gemini and Groq first, then Ollama and OpenRouter. `.env.example` defaults to `TRIAGE_LLM_PROFILE=gemini-dev` | User priority |
 | 2026-12-06 | Per-model rate limits in `config/llm.yaml`: rpm/tpm wait, rpd/tpd fail fast, persisted daily counters, provider reset timezone, 90% safety margin (spec §6.7) | Stay within free quotas; Gemini free-tier daily caps are small and per Google Cloud project |

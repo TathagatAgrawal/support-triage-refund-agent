@@ -25,7 +25,9 @@ from triage.state import (
 
 HEADPHONES = "My headphones arrived with one dead earcup on Order #ORD-1042; I want a refund."
 
-REFUND_ROUTE = RouterResult(intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1042")
+REFUND_ROUTE = RouterResult(
+    intent=Intent.REFUND_REQUEST, priority=Priority.NORMAL, order_id="ORD-1042"
+)
 REFUND_PROPOSAL = PolicyProposal(
     eligibility=Eligibility.ELIGIBLE,
     primary_action=Action.REFUND,
@@ -84,7 +86,9 @@ def test_approved_refund_executes_and_resolves(run, make_ticket):
 def test_approved_refund_with_edited_amount(run, make_ticket):
     """A reviewer-edited amount is what gets refunded, and the edit is recorded."""
     ticket = make_ticket(HEADPHONES)
-    ticket.review = Review(decision=ReviewDecision.APPROVE, reviewer="alex", approved_amount=Decimal("75.00"))
+    ticket.review = Review(
+        decision=ReviewDecision.APPROVE, reviewer="alex", approved_amount=Decimal("75.00")
+    )
     state, _, _ = run(ticket, [REFUND_ROUTE], [REFUND_PROPOSAL])
 
     decision = state.final_decision

@@ -1,4 +1,4 @@
-"""Typed schemas shared by every node: enums, agent outputs, tool snapshots, and the ticket state."""
+"""Typed schemas shared by every node: enums, agent outputs, tool snapshots, and ticket state."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ class RouterResult(BaseModel):
 
 
 class PolicyProposal(BaseModel):
-    """Structured eligibility decision and proposed resolution from the Order & Policy Agent (spec §5.2)."""
+    """Eligibility decision and proposed resolution from the Order & Policy Agent (spec §5.2)."""
 
     eligibility: Eligibility
     primary_action: Action
@@ -191,13 +191,16 @@ class PolicyProposal(BaseModel):
     fallback_action: Action
     reason_code: ReasonCode
     policy_citations: list[str] = Field(default_factory=list)
-    rationale: str = Field(description="Free text for human reviewers only; never scored or acted on")
+    rationale: str = Field(
+        description="Free text for human reviewers only; never scored or acted on"
+    )
 
     @model_validator(mode="after")
     def _refund_needs_positive_amount(self) -> Self:
         """Require a positive `proposed_amount` whenever the primary action is a refund.
 
-        Invalid proposals fail validation, so the structured-output engine re-asks the model with the error.
+        Invalid proposals fail validation, so the structured-output engine re-asks the model with
+        the error.
         """
         if self.primary_action == Action.REFUND and (
             self.proposed_amount is None or self.proposed_amount <= 0
@@ -209,7 +212,7 @@ class PolicyProposal(BaseModel):
         return self
 
 
-# --------------------------------------------------------------------------- deterministic node outputs
+# ------------------------------------------------------------------ deterministic node outputs
 
 
 class GuardrailDecision(BaseModel):
@@ -278,7 +281,9 @@ class TicketState(BaseModel):
     ticket_id: str
     customer_id: str
     customer_message: str
-    submitted_on: date = Field(description="Business date of submission; return windows are computed from it")
+    submitted_on: date = Field(
+        description="Business date of submission; return windows are computed from it"
+    )
 
     router_result: RouterResult | None = None
     order: OrderInfo | None = None

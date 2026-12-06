@@ -16,6 +16,7 @@
 ## Conventions
 
 - Every `.py` file has a module docstring, and every function/method (including private helpers and tests) has a docstring.
+- Maximum line length is 100 characters (`line-length = 100` in `pyproject.toml`). `ruff format` wraps code; `ruff check` (rule E501) also catches long docstrings, comments, and strings, which must be shortened or rewrapped by hand. CI runs both.
 - Markdown prose is never hard-wrapped: one line per paragraph or list item.
 - Do not add AI-attribution trailers (e.g. `Co-Authored-By`) to commits or anywhere in the codebase.
 - Keep the LLM layer provider-agnostic: agents import only from `triage.llm`, never a vendor SDK.

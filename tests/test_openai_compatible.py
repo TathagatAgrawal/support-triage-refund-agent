@@ -74,7 +74,10 @@ def test_request_shape_auth_and_response_parsing(captured):
     assert request.url == "https://example.test/v1/chat/completions"
     assert request.headers["authorization"] == "Bearer secret"
     assert body["model"] == "m-1"
-    assert body["messages"] == [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    assert body["messages"] == [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+    ]
     assert (body["temperature"], body["max_tokens"], body["seed"]) == (0.2, 50, 7)
     assert response.text == "hi"
     assert response.usage.total == 18
@@ -108,7 +111,9 @@ def test_no_structured_capability_sends_no_response_format(captured):
 
 def test_extra_body_is_merged(captured):
     """Provider-specific fields from config are merged into the request."""
-    client = _client(_recording_handler(captured, _ok(content="x")), extra_body={"reasoning_effort": "low"})
+    client = _client(
+        _recording_handler(captured, _ok(content="x")), extra_body={"reasoning_effort": "low"}
+    )
     client.generate([Message(role="user", content="u")])
     assert json.loads(captured[0].content)["reasoning_effort"] == "low"
 
@@ -120,14 +125,18 @@ def test_tools_and_tool_call_round_trip(captured):
         "type": "function",
         "function": {"name": "get_order", "arguments": '{"order_id": "ORD-1"}'},
     }
-    client = _client(_recording_handler(captured, _ok(tool_calls=[raw_call], finish_reason="tool_calls")))
+    client = _client(
+        _recording_handler(captured, _ok(tool_calls=[raw_call], finish_reason="tool_calls"))
+    )
     tool = ToolSpec(name="get_order", description="Look up an order", parameters={"type": "object"})
     response = client.generate([Message(role="user", content="u")], tools=[tool])
 
     body = json.loads(captured[0].content)
     assert body["tools"][0]["function"]["name"] == "get_order"
     assert body["tool_choice"] == "auto"
-    assert response.tool_calls == [ToolCall(id="c1", name="get_order", arguments={"order_id": "ORD-1"})]
+    assert response.tool_calls == [
+        ToolCall(id="c1", name="get_order", arguments={"order_id": "ORD-1"})
+    ]
 
     client.generate(
         [
@@ -162,7 +171,9 @@ def test_429_with_gemini_retry_delay_in_body():
 def test_5xx_is_retryable_and_4xx_is_not():
     """Server errors are retryable; client errors are not and include the status."""
     with pytest.raises(ProviderError) as server:
-        _client(lambda r: httpx.Response(503, text="busy")).generate([Message(role="user", content="u")])
+        _client(lambda r: httpx.Response(503, text="busy")).generate(
+            [Message(role="user", content="u")]
+        )
     with pytest.raises(ProviderError) as bad:
         _client(lambda r: httpx.Response(400, text="bad schema")).generate(
             [Message(role="user", content="u")]

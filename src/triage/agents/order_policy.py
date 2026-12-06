@@ -25,7 +25,8 @@ from triage.state import (
 )
 
 SYSTEM_PROMPT = f"""You are the order-and-policy step of a customer-support workflow.
-Using ONLY the order, customer, and policy facts provided, decide eligibility and propose a resolution.
+Using ONLY the order, customer, and policy facts provided, decide eligibility and propose a
+resolution.
 Respond with JSON only, matching the requested schema.
 
 - eligibility: one of {[e.value for e in Eligibility]}
@@ -81,7 +82,7 @@ def assess(
     params: GenerationParams | None = None,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> PolicyProposal:
-    """Ask the model for a `PolicyProposal` over the given facts (raises `LLMOutputError` on bad output)."""
+    """Ask the model for a `PolicyProposal` over the facts; raise `LLMOutputError` on bad output."""
     messages = [
         Message(role="system", content=SYSTEM_PROMPT),
         Message(
@@ -93,4 +94,6 @@ def assess(
             ),
         ),
     ]
-    return generate_structured(llm, messages, PolicyProposal, params=params, max_retries=max_retries)
+    return generate_structured(
+        llm, messages, PolicyProposal, params=params, max_retries=max_retries
+    )

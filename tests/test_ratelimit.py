@@ -1,4 +1,4 @@
-"""Tests for the client-side rate limiter and retrying wrapper, using a fake clock (no real waiting)."""
+"""Tests for the client-side rate limiter and retrying wrapper, using a fake clock (no waiting)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from triage.llm import LLMResponse, Message, ProviderError, QuotaExhaustedError, RateLimitedError, Usage
+from triage.llm import (
+    LLMResponse,
+    Message,
+    ProviderError,
+    QuotaExhaustedError,
+    RateLimitedError,
+    Usage,
+)
 from triage.llm.config import RateLimits
 from triage.llm.ratelimit import QuotaStore, RateLimitedClient, RateLimiter
 
@@ -178,7 +185,9 @@ def test_429_is_retried_after_retry_after_and_every_attempt_counts(clock):
 
 def test_transient_errors_use_exponential_backoff(clock):
     """Retryable errors without Retry-After back off exponentially."""
-    inner = FlakyClient([ProviderError("503", retryable=True), ProviderError("503", retryable=True)])
+    inner = FlakyClient(
+        [ProviderError("503", retryable=True), ProviderError("503", retryable=True)]
+    )
     _wrapped(clock, inner, backoff_base_s=2.0).generate(MSGS)
     assert clock.sleeps == [2.0, 4.0]
 

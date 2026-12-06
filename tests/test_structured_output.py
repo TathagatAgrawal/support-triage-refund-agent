@@ -9,7 +9,10 @@ from triage.llm.adapters.scripted import ScriptedLLMClient
 from triage.llm.structured import extract_json, generate_structured, generate_structured_result
 from triage.state import Intent, RouterResult
 
-MSGS = [Message(role="system", content="You route tickets."), Message(role="user", content="ticket")]
+MSGS = [
+    Message(role="system", content="You route tickets."),
+    Message(role="user", content="ticket"),
+]
 VALID = '{"intent": "order_status", "priority": "low"}'
 
 

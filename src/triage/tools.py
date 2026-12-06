@@ -66,12 +66,13 @@ def get_customer(conn: sqlite3.Connection, customer_id: str, *, as_of: date) -> 
 
 
 def get_return_policy(conn: sqlite3.Connection, category: str | None = None) -> ReturnPolicy:
-    """Return the policy clauses that apply to `category` (general clauses plus category-specific ones)."""
+    """Return the policy clauses for `category`: general ones plus category-specific ones."""
     if category is None:
         rows = conn.execute("SELECT * FROM policy_clauses ORDER BY clause_id").fetchall()
     else:
         rows = conn.execute(
-            "SELECT * FROM policy_clauses WHERE category IS NULL OR category = ? ORDER BY clause_id",
+            "SELECT * FROM policy_clauses WHERE category IS NULL OR category = ? "
+            "ORDER BY clause_id",
             (category,),
         ).fetchall()
     return ReturnPolicy(

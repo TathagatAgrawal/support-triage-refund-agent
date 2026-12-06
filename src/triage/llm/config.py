@@ -1,4 +1,6 @@
-"""Typed loader for `config/llm.yaml`: providers, per-model rate limits, and role profiles (spec §6.5, §6.7).
+"""Typed loader for `config/llm.yaml`: providers, per-model rate limits, and role profiles.
+
+See spec §6.5 and §6.7.
 
 This module only parses and validates configuration. `ratelimit.py` enforces the limits and
 `registry.py` builds clients from a profile.
@@ -29,7 +31,7 @@ class _Strict(BaseModel):
 
 
 class RateLimits(_Strict):
-    """Per-model quota. `None` means unlimited. Minute limits are waited on; daily limits fail fast."""
+    """Per-model quota; `None` = unlimited. Minute limits are waited on; daily limits fail fast."""
 
     rpm: int | None = Field(default=None, gt=0, description="Requests per minute")
     tpm: int | None = Field(default=None, gt=0, description="Tokens per minute")
@@ -48,11 +50,11 @@ class ModelConfig(_Strict):
     limits: RateLimits = Field(default_factory=RateLimits)
     capabilities: Capabilities = Field(
         default_factory=Capabilities,
-        description="What the model supports; defaults to none (schema-in-prompt + JSON extraction)",
+        description="What the model supports; default none (schema in prompt + JSON extraction)",
     )
     extra_body: dict[str, Any] = Field(
         default_factory=dict,
-        description="Provider-specific request fields merged into every request (e.g. reasoning_effort)",
+        description="Provider-specific fields merged into every request (e.g. reasoning_effort)",
     )
 
 
@@ -61,8 +63,12 @@ class ProviderConfig(_Strict):
 
     kind: Literal["openai_compatible"]
     base_url: str | None = None
-    base_url_env: str | None = Field(default=None, description="Env var that overrides base_url if set")
-    api_key_env: str | None = Field(default=None, description="Name of the env var holding the API key")
+    base_url_env: str | None = Field(
+        default=None, description="Env var that overrides base_url if set"
+    )
+    api_key_env: str | None = Field(
+        default=None, description="Name of the env var holding the API key"
+    )
     quota_reset_timezone: str = "UTC"
     timeout_s: float = Field(default=60.0, gt=0)
     models: dict[str, ModelConfig]
@@ -98,7 +104,9 @@ class ProviderConfig(_Strict):
             return None
         key = os.environ.get(self.api_key_env)
         if not key:
-            raise RuntimeError(f"Missing API key: set {self.api_key_env} in .env (see .env.example)")
+            raise RuntimeError(
+                f"Missing API key: set {self.api_key_env} in .env (see .env.example)"
+            )
         return key
 
 
@@ -123,7 +131,9 @@ class RateLimitingConfig(_Strict):
 
     state_path: Path = Path(".cache/llm_quota.sqlite3")
     safety_margin: float = Field(default=0.9, gt=0, le=1)
-    max_retries: int = Field(default=3, ge=0, description="Retries on 429 / transient provider errors")
+    max_retries: int = Field(
+        default=3, ge=0, description="Retries on 429 / transient provider errors"
+    )
     backoff_base_s: float = Field(
         default=2.0, gt=0, description="Exponential backoff base when no Retry-After"
     )
@@ -175,7 +185,9 @@ class LLMConfig(_Strict):
         try:
             return self.profiles[name]
         except KeyError:
-            raise KeyError(f"Unknown LLM profile {name!r}; available: {sorted(self.profiles)}") from None
+            raise KeyError(
+                f"Unknown LLM profile {name!r}; available: {sorted(self.profiles)}"
+            ) from None
 
     def limits_for(self, role: RoleConfig) -> RateLimits:
         """Return the rate limits that apply to a role's provider/model."""

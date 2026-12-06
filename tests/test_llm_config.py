@@ -71,7 +71,10 @@ def _minimal(**overrides) -> dict:
             "p": {"kind": "openai_compatible", "base_url": "http://x", "models": {"m": {}}},
         },
         "profiles": {
-            "dev": {"router": {"provider": "p", "model": "m"}, "policy": {"provider": "p", "model": "m"}},
+            "dev": {
+                "router": {"provider": "p", "model": "m"},
+                "policy": {"provider": "p", "model": "m"},
+            },
         },
     }
     data.update(overrides)

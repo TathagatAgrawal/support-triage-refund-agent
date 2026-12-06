@@ -1,4 +1,4 @@
-"""Tests for refund-amount safety: proposal validation, model re-ask, and the G-AMOUNT-CAP guardrail.
+"""Tests for refund-amount safety: proposal validation, model re-ask, and G-AMOUNT-CAP.
 
 Regression for a live finding: Gemini proposed `primary_action=refund` with `proposed_amount=null`.
 """
@@ -37,7 +37,9 @@ BASE = {
 def test_refund_without_positive_amount_is_invalid(amount):
     """A refund proposal must carry a positive amount."""
     with pytest.raises(ValidationError, match="proposed_amount is required"):
-        PolicyProposal.model_validate({**BASE, "primary_action": "refund", "proposed_amount": amount})
+        PolicyProposal.model_validate(
+            {**BASE, "primary_action": "refund", "proposed_amount": amount}
+        )
 
 
 def test_non_refund_action_needs_no_amount():

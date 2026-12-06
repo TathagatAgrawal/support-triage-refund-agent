@@ -1,7 +1,7 @@
-"""Build ready-to-use, rate-limited LLM clients for each agent role from `config/llm.yaml` (spec §6.5).
+"""Build rate-limited LLM clients for each agent role from `config/llm.yaml` (spec §6.5).
 
 Loads `.env` (without overriding variables already set), picks the active profile, creates one
-adapter per role, and wraps it in a `RateLimitedClient`. Roles that use the same provider/model share
+adapter per role, and wraps it in a `RateLimitedClient`. Roles on the same provider/model share
 one `RateLimiter`, so they draw from the same quota.
 """
 
@@ -85,7 +85,7 @@ class ClientFactory:
 
 
 def load_env() -> None:
-    """Load `.env` from the current directory (or a parent) without overriding existing variables."""
+    """Load `.env` from the current directory (or a parent) without overriding set variables."""
     load_dotenv(override=False)
 
 
@@ -96,7 +96,7 @@ def build_role_clients(
     store: QuotaStore | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> RoleClients:
-    """Return rate-limited clients for every role in `profile` (default: TRIAGE_LLM_PROFILE / default)."""
+    """Return rate-limited clients for every role in `profile` (or TRIAGE_LLM_PROFILE / default)."""
     load_env()
     config = config or load_llm_config()
     store = store or QuotaStore(config.rate_limiting.state_path)
