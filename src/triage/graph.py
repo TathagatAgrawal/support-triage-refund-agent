@@ -33,7 +33,7 @@ from triage.agents import order_policy, router
 from triage.checkpoint import memory_checkpointer
 from triage.llm import GenerationParams, LLMClient, LLMOutputError
 from triage.llm.recording import RecordingClient
-from triage.llm.registry import build_role_clients
+from triage.llm.registry import RoleClients, build_role_clients
 from triage.llm.structured import DEFAULT_MAX_RETRIES
 from triage.state import (
     Action,
@@ -77,11 +77,23 @@ class Deps:
     @classmethod
     def from_profile(cls, conn: sqlite3.Connection, profile: str | None = None) -> Deps:
         """Build deps from `config/llm.yaml` (LLM profile) and `config/workflow.yaml`."""
-        clients = build_role_clients(profile)
+        return cls.from_clients(conn, build_role_clients(profile), load_workflow_config())
+
+    @classmethod
+    def from_clients(
+        cls,
+        conn: sqlite3.Connection,
+        clients: RoleClients,
+        workflow: WorkflowConfig,
+        *,
+        router_llm: LLMClient | None = None,
+        policy_llm: LLMClient | None = None,
+    ) -> Deps:
+        """Build deps from already-built role clients (optionally wrapped, e.g. with a cache)."""
         return cls(
             conn=conn,
-            router_llm=clients.router,
-            policy_llm=clients.policy,
+            router_llm=router_llm or clients.router,
+            policy_llm=policy_llm or clients.policy,
             router_params=clients.router_role.params,
             policy_params=clients.policy_role.params,
             max_output_retries=clients.max_output_retries,
@@ -89,7 +101,7 @@ class Deps:
             max_tool_steps=clients.policy_role.max_tool_steps,
             router_model=clients.router_model,
             policy_model=clients.policy_model,
-            workflow=load_workflow_config(),
+            workflow=workflow,
         )
 
 

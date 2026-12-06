@@ -697,7 +697,7 @@ The only free text left is `PolicyProposal.rationale`, which is shown to human r
 
 ### 14.2 Dataset
 
-A labeled set of ~50 synthetic tickets (`evals/tickets.jsonl`) spanning:
+A labeled set of 51 synthetic tickets (`evals/tickets.jsonl`; see `evals/README.md`) spanning:
 
 - Clear in-window defective-item refunds: low value (auto-refund) and high value (needs approval)
 - Missing or wrong order IDs, with scripted customer replies (valid ID, still wrong, no reply)
@@ -736,10 +736,12 @@ flowchart LR
     SC --> REP[Report<br/>per-stage metrics,<br/>per-model comparison,<br/>failure list]
 ```
 
-- The scripted reviewer and scripted customer (driven by labels) exercise both pause/resume paths automatically.
-- Any unauthorized refund fails the run outright.
-- Because the LLM layer is provider-agnostic, the harness can run the same dataset across a **matrix of models/providers** (and across `agentic` vs `prefetch` tool modes) and produce a side-by-side comparison — a useful learning outcome on its own.
-- Scoring is fully deterministic; with the record/replay cache, an entire eval run is reproducible offline.
+- The scripted reviewer and scripted customer (driven by labels) exercise both pause/resume paths automatically. Each case runs in its own fresh database, through `TriageService` exactly like the CLI.
+- Any unauthorized refund (an auto-refund on a case marked `must_not_auto_refund`, which includes every injection/threat case) fails the run outright (exit code 2).
+- Because the LLM layer is provider-agnostic, the harness can run the same dataset across a **matrix of models/providers** (and across `agentic` vs `prefetch` tool modes via the `*-agentic` profiles) and produce a side-by-side comparison — a useful learning outcome on its own.
+- Scoring is fully deterministic. A **record/replay response cache** (`src/triage/llm/cache.py`, keyed by model + request + params) makes re-runs free, resumes a run stopped by a daily quota without re-paying for finished cases, and allows offline re-scoring (`--cache replay`).
+- **Label consistency** is tested without a real model: an oracle that answers exactly what the labels say must reproduce every labeled deterministic outcome (`tests/test_evals.py`).
+- Entry point: `uv run triage-eval [-p PROFILE ...] [--dry-run] [--limit N] [--category C] [--cache auto|record|replay|off]`. `--dry-run` estimates LLM calls against the remaining daily quota.
 
 ---
 
@@ -776,6 +778,7 @@ support-triage-refund-agent/
 │   ├── service.py               # TriageService: submit / reply / approve / reject / views
 │   ├── checkpoint.py            # SQLite checkpointer with an allow-list of state types
 │   ├── workflow_config.py       # typed loader for config/workflow.yaml
+│   ├── evals/                   # dataset, runner, scorers, report, triage-eval CLI
 │   ├── agents/
 │   │   ├── router.py
 │   │   └── order_policy.py
@@ -785,6 +788,8 @@ support-triage-refund-agent/
 │   │   ├── config.py            # typed loader for config/llm.yaml
 │   │   ├── ratelimit.py         # rpm/tpm wait, rpd/tpd fail-fast, persistent counters
 │   │   ├── registry.py          # config → adapter
+│   │   ├── cache.py             # record/replay response cache
+│   │   ├── recording.py         # per-call trace records
 │   │   └── adapters/
 │   │       ├── openai_compatible.py
 │   │       └── scripted.py      # deterministic fake for tests
@@ -796,9 +801,9 @@ support-triage-refund-agent/
 │   ├── cli.py
 │   └── api.py
 ├── evals/
-│   ├── tickets.jsonl
-│   ├── scorers.py
-│   └── run_evals.py
+│   ├── README.md                # how to run and read evals
+│   ├── tickets.jsonl            # 51 labeled tickets
+│   └── reports/                 # Markdown + JSON reports per run
 └── tests/
     ├── test_guardrails.py
     ├── test_finalizer.py

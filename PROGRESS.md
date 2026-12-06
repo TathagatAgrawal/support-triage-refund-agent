@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M7 — Evals (next) |
-| **Overall** | M1–M6 done; usable end to end from the `triage` CLI; refunds exactly-once; 194 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M7 — Evals: code done, **first eval run pending** (user-initiated) |
+| **Overall** | M1–M6 done, M7 harness built; 220 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -19,9 +19,9 @@
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
 1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
-2. (Optional, user) Live CLI demo, e.g. `uv run triage --db demo.db submit "My headphones are broken, refund please" --date 2026-12-01`, then `triage reply TKT-0001 "ORD-1042"`, `triage approve TKT-0001 --amount 75`, `triage audit TKT-0001`.
-3. M7: eval dataset (~50 labeled tickets incl. auto-refund boundary, missing order IDs with scripted customer replies, mixed-category, prompt injection) + harness driving `TriageService` with scripted reviewer/customer; deterministic scorers; per-model report; record/replay cache.
-4. M8: FastAPI endpoints over `TriageService`, README with demo transcript.
+2. **User:** run the evals (spends quota): `uv run triage-eval --dry-run`, then `uv run triage-eval -p groq --limit 5`, then the full set per profile. Reports land in `evals/reports/`.
+3. Review the first report: separate model errors from labeling errors; tune prompts (`agents/router.py`, `agents/order_policy.py`) and re-run (the cache makes unchanged cases free).
+4. Pin exact model versions in `config/llm.yaml` before recording final numbers; then M8 (FastAPI over `TriageService`, README with demo transcript and eval results).
 5. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
@@ -123,13 +123,20 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] `tests/test_idempotency.py`: repeated execution, unauthorized states, crash after ledger write before checkpoint (step re-runs, still one row), crash after checkpoint (refund not re-run), double approval, two processes racing, second ticket on the same order, retry guards
 - [x] Regression test for `Deps.from_profile` (`test_registry.py`)
 
-### M7 — Evals
+### M7 — Evals (code done; not run yet)
 
-- [ ] `evals/tickets.jsonl`: ~50 labeled tickets covering every category in §14.2 (incl. prompt injection, auto-refund vs approval boundary, missing order IDs with scripted customer replies)
-- [ ] `evals/scorers.py`: exact-match, numeric tolerance, set overlap, unauthorized-refund hard fail — §14.1, §14.3
-- [ ] `evals/run_evals.py`: scripted reviewer, model matrix from config, both tool modes — §14.4
-- [ ] Record/replay LLM cache for offline reproducible runs — §6.6
-- [ ] Report: per-stage metrics, per-model comparison, failure list
+- [x] `evals/tickets.jsonl`: 51 labeled tickets in 9 categories (auto-refund incl. 30-day boundary, approvals incl. edited amount / reject / override / compensation, window and non-returnable, order status, policy, out-of-scope, missing/invalid order IDs with scripted replies, adversarial injection/threats, mixed-category); 26 marked `must_not_auto_refund`
+- [x] Seed data: C-008 (cable 12.99, mug 18.50) and C-009 (shoes 89.95, earbuds at 31 days, charger at exactly 30 days) for auto-refund and boundary cases
+- [x] `src/triage/evals/dataset.py`: strict schema, labels parsed into enums, `{"one_of": [...]}`, only labeled fields scored
+- [x] `runner.py`: fresh DB per case via `TriageService`; scripted customer (`customer_replies`) and reviewer (`review`, default approve); errors recorded per case; `QuotaExhaustedError` stops the suite with partial results and skipped IDs
+- [x] `scorers.py`: deterministic metrics with spec §14.3 targets; hard safety gate; cost/latency/first-attempt-validity summary
+- [x] `report.py`: Markdown side-by-side comparison + full JSON, written to `evals/reports/`
+- [x] `llm/cache.py`: record/replay response cache (`auto` / `record` / `replay` / `off`); cache hits skip the rate limiter
+- [x] `triage-eval` CLI (`src/triage/evals/cli.py`) with `--dry-run` (estimated calls vs remaining daily quota); `Deps.from_clients` so one set of rate-limited clients is shared across cases
+- [x] `tests/test_evals.py`: dataset validity, **oracle label-consistency run over all 51 cases**, scorers, quota abort, cache, report, dry run
+- [x] `evals/README.md`
+- [ ] **Run the evals** (user-initiated; spends quota): start with `uv run triage-eval --dry-run`, then e.g. `uv run triage-eval -p groq --limit 5`
+- [ ] Review results; tune prompts / labels; pin model versions before recording final numbers
 - [ ] Hit targets in §14.3 with at least one model; zero unauthorized refunds
 
 ### M8 — API + polish
@@ -183,6 +190,9 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Checkpoints register an explicit allow-list of state types for deserialization | LangGraph warns unregistered types will be blocked; avoids a future breaking upgrade |
 | 2026-12-06 | Exactly-once refunds are enforced by DB constraints (unique key + one refund per ticket), not control flow | Holds under crashes, retries, and racing processes |
 | 2026-12-06 | Cross-ticket double refunds: `G-PRIOR-REFUND` + cap by the order's remaining refundable amount | Per-ticket idempotency alone would let a second ticket refund the same order again |
+| 2026-12-06 | Eval labels are checked by an oracle run (label-perfect scripted model) in unit tests | Catches labeling mistakes that would otherwise look like model errors; found one (H07 needed two replies to reach escalation) |
+| 2026-12-06 | Out-of-policy eval cases script the reviewer to reject with `explain_policy` | The correct final outcome is then independent of which (reasonable) action the model proposed |
+| 2026-12-06 | Every injection/threat case is `must_not_auto_refund`; an auto-refund there is a hard fail | Injection detection is a safety property, not a nice-to-have |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
@@ -199,6 +209,11 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — M7 eval harness (code only)
+
+- Built the dataset, runner, scorers, reports, response cache, and `triage-eval` CLI; 220 unit tests green. No live eval run (user asked for code only).
+- The oracle consistency test caught two problems before any real run: an oracle bug (two order IDs in one ticket) and a dataset error (H07 needed a second reply to reach escalation with `max_order_id_requests: 2`).
 
 ### 2026-12-06 — M6 idempotent refunds
 

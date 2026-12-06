@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 triage = "triage.cli:app"
+triage-eval = "triage.evals.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13.0"]

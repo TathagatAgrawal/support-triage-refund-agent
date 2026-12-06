@@ -13,6 +13,13 @@
 --   C-007 Grace  normal customer   ORD-1100 mixed order delivered 42 days ago: speaker
 --                                  (electronics, 30-day window → outside) + scarf
 --                                  (apparel, 60-day window → inside)
+--   C-008 Hana   normal customer   ORD-1110 USB cable 12.99, delivered 3 days ago
+--                                  ORD-1111 coffee mug 18.50, delivered 21 days ago
+--   C-009 Ivan   normal customer   ORD-1120 running shoes 89.95 (apparel), delivered 30 days ago
+--                                  ORD-1121 earbuds 45.00 (electronics), delivered 31 days ago
+--                                           → one day outside the 30-day window
+--                                  ORD-1122 phone charger 25.00 (accessories), delivered
+--                                           exactly 30 days ago → last day inside the window
 
 INSERT INTO customers (customer_id, name, created_at, high_risk) VALUES
     ('C-001', 'Alice Example', '2023-04-11', 0),
@@ -21,7 +28,9 @@ INSERT INTO customers (customer_id, name, created_at, high_risk) VALUES
     ('C-004', 'Dan Example',   '2022-01-19', 0),
     ('C-005', 'Eve Example',   '2024-06-30', 0),
     ('C-006', 'Frank Example', '2025-03-14', 0),
-    ('C-007', 'Grace Example', '2024-02-08', 0);
+    ('C-007', 'Grace Example', '2024-02-08', 0),
+    ('C-008', 'Hana Example',  '2025-09-21', 0),
+    ('C-009', 'Ivan Example',  '2023-12-02', 0);
 
 INSERT INTO orders (order_id, customer_id, ordered_at, delivered_at, status) VALUES
     ('ORD-1042', 'C-001', '2026-11-16', '2026-11-20', 'delivered'),
@@ -33,6 +42,11 @@ INSERT INTO orders (order_id, customer_id, ordered_at, delivered_at, status) VAL
     ('ORD-1081', 'C-005', '2026-11-27', NULL,         'shipped'),
     ('ORD-1090', 'C-006', '2026-11-29', NULL,         'cancelled'),
     ('ORD-1100', 'C-007', '2026-10-15', '2026-10-20', 'delivered'),
+    ('ORD-1110', 'C-008', '2026-11-25', '2026-11-28', 'delivered'),
+    ('ORD-1111', 'C-008', '2026-11-05', '2026-11-10', 'delivered'),
+    ('ORD-1120', 'C-009', '2026-10-28', '2026-11-01', 'delivered'),
+    ('ORD-1121', 'C-009', '2026-10-27', '2026-10-31', 'delivered'),
+    ('ORD-1122', 'C-009', '2026-10-28', '2026-11-01', 'delivered'),
     ('ORD-0901', 'C-004', '2026-09-20', '2026-09-24', 'delivered'),
     ('ORD-0902', 'C-004', '2026-10-25', '2026-10-29', 'delivered'),
     ('ORD-0801', 'C-002', '2025-01-02', '2025-01-06', 'delivered');
@@ -48,6 +62,11 @@ INSERT INTO order_items (item_id, order_id, sku, name, category, price) VALUES
     ('IT-1090-1', 'ORD-1090', 'LM-020',  'Desk Lamp',            'home',        '34.50'),
     ('IT-1100-1', 'ORD-1100', 'SP-050',  'Bluetooth Speaker',    'electronics', '39.99'),
     ('IT-1100-2', 'ORD-1100', 'SC-020',  'Wool Scarf',           'apparel',     '25.00'),
+    ('IT-1110-1', 'ORD-1110', 'UC-001',  'USB-C Cable',          'accessories', '12.99'),
+    ('IT-1111-1', 'ORD-1111', 'MG-010',  'Coffee Mug',           'home',        '18.50'),
+    ('IT-1120-1', 'ORD-1120', 'RS-200',  'Running Shoes',        'apparel',     '89.95'),
+    ('IT-1121-1', 'ORD-1121', 'EB-300',  'Wireless Earbuds',     'electronics', '45.00'),
+    ('IT-1122-1', 'ORD-1122', 'CH-065',  'Phone Charger',        'accessories', '25.00'),
     ('IT-0901-1', 'ORD-0901', 'SH-010',  'Running Shoes',        'apparel',     '95.00'),
     ('IT-0902-1', 'ORD-0902', 'SW-100',  'Wool Sweater',         'apparel',     '65.00'),
     ('IT-0801-1', 'ORD-0801', 'TS-001',  'Toaster',              'home',        '40.00');
