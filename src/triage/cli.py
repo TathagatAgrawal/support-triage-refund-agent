@@ -195,6 +195,17 @@ def reject(
 
 
 @app.command()
+def retry(
+    ticket_id: Annotated[str, typer.Argument(help="Ticket that stopped on an error.")],
+) -> None:
+    """Re-run a ticket that stopped on an error, from its last checkpoint."""
+    try:
+        _render(_service(need_llm=True).retry(ticket_id))
+    except TicketError as exc:
+        _fail(str(exc))
+
+
+@app.command()
 def pending() -> None:
     """List tickets waiting for a customer reply or a reviewer decision."""
     views = _service(need_llm=False).pending()

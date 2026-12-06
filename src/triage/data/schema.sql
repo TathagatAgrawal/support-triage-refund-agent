@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS refunds (
     created_at      TEXT NOT NULL        -- ISO datetime
 );
 
+-- At most one refund per ticket; with UNIQUE(idempotency_key) this makes refunds exactly-once.
+CREATE UNIQUE INDEX IF NOT EXISTS refunds_one_per_ticket ON refunds (ticket_id);
+
 CREATE TABLE IF NOT EXISTS offers (
     offer_id   TEXT PRIMARY KEY,
     ticket_id  TEXT NOT NULL UNIQUE,      -- at most one offer per ticket (idempotent)

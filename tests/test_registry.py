@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -71,3 +72,17 @@ def test_end_to_end_request_through_registry(config, monkeypatch):
     assert str(seen[0].url).startswith("https://generativelanguage.googleapis.com/v1beta/openai/")
     assert seen[0].headers["authorization"] == "Bearer test-key"
     assert clients.router.limiter.usage_today()[0] == 1
+
+
+def test_deps_from_profile_wires_llm_and_workflow_config(monkeypatch, tmp_path):
+    """`Deps.from_profile` builds real (unused) clients and loads config/workflow.yaml."""
+    from triage.db import seeded_connection
+    from triage.graph import Deps
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("TRIAGE_LLM_CONFIG", str(REPO_CONFIG))
+    deps = Deps.from_profile(seeded_connection(), "gemini-dev")
+    assert isinstance(deps.router_llm, RateLimitedClient)
+    assert deps.policy_tool_mode == "prefetch"
+    assert deps.router_model == "gemini/gemini-flash-lite-latest"
+    assert deps.workflow.guardrails.auto_refund_limit == Decimal("50")

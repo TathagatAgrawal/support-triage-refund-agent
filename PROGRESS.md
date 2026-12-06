@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M6 — Idempotent refunds (next) |
-| **Overall** | M1–M5 done; usable end to end from the `triage` CLI; 179 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M7 — Evals (next) |
+| **Overall** | M1–M6 done; usable end to end from the `triage` CLI; refunds exactly-once; 194 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -20,8 +20,8 @@ The very next concrete steps, in order. Keep this list short (3–5 items) and a
 
 1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
 2. (Optional, user) Live CLI demo, e.g. `uv run triage --db demo.db submit "My headphones are broken, refund please" --date 2026-12-01`, then `triage reply TKT-0001 "ORD-1042"`, `triage approve TKT-0001 --amount 75`, `triage audit TKT-0001`.
-3. M6: refund ledger writes in `refunds.py` (both approved and auto-approved refunds), insert-or-return-existing on `idempotency_key`; replay tests (double approve, crash between refund and finalize).
-4. M7: eval dataset + harness (scripted reviewer and scripted customer replies via `TriageService`).
+3. M7: eval dataset (~50 labeled tickets incl. auto-refund boundary, missing order IDs with scripted customer replies, mixed-category, prompt injection) + harness driving `TriageService` with scripted reviewer/customer; deterministic scorers; per-model report; record/replay cache.
+4. M8: FastAPI endpoints over `TriageService`, README with demo transcript.
 5. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
@@ -113,10 +113,15 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [x] No timeouts on paused tickets (by design)
 - [ ] Optional: live CLI demo with a real model (about 2 calls per ticket); see Next Up
 
-### M6 — Idempotent refunds
+### M6 — Idempotent refunds ✅
 
-- [ ] `refunds.py`: ledger table with `UNIQUE(idempotency_key)`, insert-or-return-existing in one transaction — §9.3
-- [ ] `tests/test_idempotency.py`: double approve, crash-and-replay resume → exactly one ledger row
+- [x] `refunds.py`: ledger insert with `ON CONFLICT DO NOTHING` + read-back; `UNIQUE(idempotency_key)` plus new unique index `refunds(ticket_id)`; `RefundConflictError` on a different key for the same ticket; executor verifies authorization (approving review or `auto_ok`) itself — §9.3
+- [x] Refund node writes the ledger via `deps.conn` (approved and auto-approved refunds)
+- [x] Cross-ticket double refunds: `OrderInfo.refunded_total` from the ledger; `G-PRIOR-REFUND` (needs approval) and `G-AMOUNT-CAP` capped by what the order has left (`guardrails.refund_cap`)
+- [x] Recent-refund count no longer has an upper date bound, so new ledger rows count toward `G-REPEAT`
+- [x] `TriageService.retry` + `triage retry` re-run a ticket that stopped on an error from its last checkpoint
+- [x] `tests/test_idempotency.py`: repeated execution, unauthorized states, crash after ledger write before checkpoint (step re-runs, still one row), crash after checkpoint (refund not re-run), double approval, two processes racing, second ticket on the same order, retry guards
+- [x] Regression test for `Deps.from_profile` (`test_registry.py`)
 
 ### M7 — Evals
 
@@ -176,6 +181,8 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | A reference to another customer's order triggers an order-ID request (`not_owned`) instead of reaching the guardrail; the foreign order is never loaded into state | Intake handles it before any LLM sees the other customer's data; `G-ORDER-MISMATCH` stays as defense in depth |
 | 2026-12-06 | Reviewer input is validated twice: by `TriageService` before resuming (immediate error, ticket stays paused) and by the approval node (re-interrupts with an error) | Clear UX plus defense in depth |
 | 2026-12-06 | Checkpoints register an explicit allow-list of state types for deserialization | LangGraph warns unregistered types will be blocked; avoids a future breaking upgrade |
+| 2026-12-06 | Exactly-once refunds are enforced by DB constraints (unique key + one refund per ticket), not control flow | Holds under crashes, retries, and racing processes |
+| 2026-12-06 | Cross-ticket double refunds: `G-PRIOR-REFUND` + cap by the order's remaining refundable amount | Per-ticket idempotency alone would let a second ticket refund the same order again |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
@@ -192,6 +199,12 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — M6 idempotent refunds
+
+- Implemented M6 (see checklist); 194 unit tests green.
+- Gap found while writing tests: per-ticket idempotency didn't stop a *second ticket* from refunding the same order; added `refunded_total`, `G-PRIOR-REFUND`, and a remaining-amount cap.
+- Mistake caught: a bulk rename broke `Deps.from_profile` (and `ruff --fix` then removed the now-unused import). Unit tests didn't cover that path; lint caught it. Added a regression test.
 
 ### 2026-12-06 — M5 pause / resume + CLI
 

@@ -287,9 +287,8 @@ def review_error(state: TicketState, review: Review, deps_workflow: WorkflowConf
             state.model_copy(update={"review": review}), deps_workflow.guardrails
         )
         if "G-AMOUNT-CAP" in recheck.triggered_rules:
-            cap = state.order.items_for(proposal.item_ids) if state.order else []
-            total = sum(item.price for item in cap)
-            return f"approved_amount must be > 0 and ≤ {total} (refunded items' total)"
+            cap = guardrails.refund_cap(state.order, proposal.item_ids) if state.order else 0
+            return f"approved_amount must be > 0 and ≤ {cap} (refundable amount)"
     return None
 
 
@@ -326,10 +325,15 @@ def _approval_node(deps: Deps) -> NodeFn:
     return node
 
 
-def _refund_node(state: TicketState) -> tuple[Update, dict[str, Any]]:
-    """Execute the approved (or auto-approved) refund."""
-    update = {"refund_record": refunds.execute_refund(state), "status": TicketStatus.REFUNDING}
-    return update, {}
+def _refund_node(deps: Deps) -> NodeFn:
+    """Build the refund node: write the refund to the ledger exactly once."""
+
+    def node(state: TicketState) -> tuple[Update, dict[str, Any]]:
+        """Execute the approved (or auto-approved) refund; a re-run returns the same entry."""
+        record = refunds.execute_refund(deps.conn, state)
+        return {"refund_record": record, "status": TicketStatus.REFUNDING}, {}
+
+    return node
 
 
 def _finalize_node(deps: Deps) -> NodeFn:
@@ -439,7 +443,7 @@ def build_graph(deps: Deps, checkpointer: BaseCheckpointSaver | None = None) -> 
         "order_policy": _order_policy_node(deps, policy_llm),
         "guardrail": _guardrail_node(deps),
         "approval": _approval_node(deps),
-        "refund": _refund_node,
+        "refund": _refund_node(deps),
         "finalize": _finalize_node(deps),
     }
     graph = StateGraph(TicketState)
@@ -462,29 +466,29 @@ def build_graph(deps: Deps, checkpointer: BaseCheckpointSaver | None = None) -> 
     return graph.compile(checkpointer=checkpointer or memory_checkpointer())
 
 
-def _config(ticket_id: str) -> dict[str, Any]:
+def config_for(ticket_id: str) -> dict[str, Any]:
     """Return the LangGraph run config for a ticket's thread."""
     return {"configurable": {"thread_id": ticket_id}}
 
 
 def current_state(graph: CompiledStateGraph, ticket_id: str) -> TicketState:
     """Return the latest checkpointed state of a ticket."""
-    return TicketState.model_validate(graph.get_state(_config(ticket_id)).values)
+    return TicketState.model_validate(graph.get_state(config_for(ticket_id)).values)
 
 
 def pending_request(graph: CompiledStateGraph, ticket_id: str) -> dict[str, Any] | None:
     """Return the payload the ticket is paused on (order-ID or approval request), or None."""
-    interrupts = graph.get_state(_config(ticket_id)).interrupts
+    interrupts = graph.get_state(config_for(ticket_id)).interrupts
     return dict(interrupts[0].value) if interrupts else None
 
 
 def run_ticket(graph: CompiledStateGraph, state: TicketState) -> TicketState:
     """Start a ticket; return its state when it finishes or pauses."""
-    graph.invoke(state, _config(state.ticket_id))
+    graph.invoke(state, config_for(state.ticket_id))
     return current_state(graph, state.ticket_id)
 
 
 def resume(graph: CompiledStateGraph, ticket_id: str, value: Any) -> TicketState:
     """Resume a paused ticket with a customer reply (str) or a review (dict); return its state."""
-    graph.invoke(Command(resume=value), _config(ticket_id))
+    graph.invoke(Command(resume=value), config_for(ticket_id))
     return current_state(graph, ticket_id)

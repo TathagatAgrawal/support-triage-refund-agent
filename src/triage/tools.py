@@ -25,6 +25,7 @@ def get_order(conn: sqlite3.Connection, order_id: str) -> OrderInfo | None:
     items = conn.execute(
         "SELECT * FROM order_items WHERE order_id = ? ORDER BY item_id", (order_id,)
     ).fetchall()
+    refunded = conn.execute("SELECT amount FROM refunds WHERE order_id = ?", (order_id,)).fetchall()
     return OrderInfo(
         order_id=row["order_id"],
         customer_id=row["customer_id"],
@@ -41,6 +42,7 @@ def get_order(conn: sqlite3.Connection, order_id: str) -> OrderInfo | None:
             )
             for item in items
         ],
+        refunded_total=sum((Decimal(r[0]) for r in refunded), Decimal("0")),
     )
 
 
@@ -51,7 +53,7 @@ def get_customer(
     as_of: date,
     lookback_days: int = DEFAULT_REFUND_LOOKBACK_DAYS,
 ) -> CustomerInfo | None:
-    """Return the customer with their refund count in the `lookback_days` before `as_of`."""
+    """Return the customer with their refund count since `lookback_days` before `as_of`."""
     row = conn.execute("SELECT * FROM customers WHERE customer_id = ?", (customer_id,)).fetchone()
     if row is None:
         return None
@@ -59,9 +61,9 @@ def get_customer(
     refund_count = conn.execute(
         """
         SELECT COUNT(*) FROM refunds r JOIN orders o ON o.order_id = r.order_id
-        WHERE o.customer_id = ? AND date(r.created_at) >= ? AND date(r.created_at) <= ?
+        WHERE o.customer_id = ? AND date(r.created_at) >= ?
         """,
-        (customer_id, since, as_of.isoformat()),
+        (customer_id, since),
     ).fetchone()[0]
     return CustomerInfo(
         customer_id=row["customer_id"],

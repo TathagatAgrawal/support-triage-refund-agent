@@ -160,6 +160,21 @@ class TriageService:
         )
         return self._resume_review(ticket_id, review)
 
+    def retry(self, ticket_id: str) -> TicketView:
+        """Re-run a ticket that stopped on an error (not a pause) from its last checkpoint.
+
+        Steps that completed are not repeated; the failed step runs again. Refunds are idempotent,
+        so retrying after a crash in the refund step cannot refund twice.
+        """
+        view = self.view(ticket_id)
+        snapshot = self.graph.get_state(graph.config_for(ticket_id))
+        if view.pending is not None:
+            raise TicketError(f"Ticket {ticket_id} is paused, not failed; answer its request")
+        if not snapshot.next:
+            raise TicketError(f"Ticket {ticket_id} has nothing left to run")
+        self.graph.invoke(None, graph.config_for(ticket_id))
+        return self._sync(graph.current_state(self.graph, ticket_id))
+
     # ------------------------------------------------------------------ queries
 
     def view(self, ticket_id: str) -> TicketView:

@@ -141,6 +141,9 @@ class OrderInfo(BaseModel):
     delivered_at: date | None
     status: Literal["processing", "shipped", "delivered", "cancelled"]
     items: list[OrderItem]
+    refunded_total: Decimal = Field(
+        default=Decimal("0"), description="Sum of refunds already recorded for this order"
+    )
 
     @property
     def total(self) -> Decimal:

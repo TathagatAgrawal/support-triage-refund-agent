@@ -17,6 +17,7 @@ from triage.state import (
     Eligibility,
     GuardrailDecision,
     GuardrailOutcome,
+    OrderInfo,
     PolicyProposal,
     TicketState,
 )
@@ -37,6 +38,13 @@ def refund_amount(state: TicketState) -> Decimal | None:
     if state.review is not None and state.review.approved_amount is not None:
         return state.review.approved_amount
     return state.proposal.proposed_amount if state.proposal else None
+
+
+def refund_cap(order: OrderInfo, item_ids: list[str]) -> Decimal:
+    """Return the most that may be refunded: items' total, capped by what the order has left."""
+    items_total = sum((item.price for item in order.items_for(item_ids)), Decimal("0"))
+    remaining = order.total - order.refunded_total
+    return max(min(items_total, remaining), Decimal("0"))
 
 
 def _outside_window_or_unverifiable(state: TicketState, proposal: PolicyProposal) -> bool:
@@ -66,11 +74,12 @@ def _refund_rules(
         triggered.append(("G-ITEM-MISMATCH", BLOCKED))
 
     amount = refund_amount(state)
-    cap = sum((item.price for item in items), Decimal("0"))
-    if amount is None or amount <= 0 or amount > cap:
+    if amount is None or amount <= 0 or amount > refund_cap(order, proposal.item_ids):
         triggered.append(("G-AMOUNT-CAP", BLOCKED))
     elif amount > config.auto_refund_limit:
         triggered.append(("G-THRESHOLD", NEEDS_APPROVAL))
+    if order.refunded_total > 0:
+        triggered.append(("G-PRIOR-REFUND", NEEDS_APPROVAL))
 
     if proposal.eligibility != Eligibility.ELIGIBLE or _outside_window_or_unverifiable(
         state, proposal

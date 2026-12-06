@@ -419,8 +419,9 @@ The guardrail engine is a pure function: `evaluate(state) -> GuardrailDecision`.
 | --- | --- | --- |
 | `G-ORDER-MISMATCH` | Order not found, or doesn't belong to the ticket's customer (defense in depth; the order check normally catches this first). No further refund rules run | **blocked** |
 | `G-ITEM-MISMATCH` | The proposal names an `item_id` that is not on the order | **blocked** |
-| `G-AMOUNT-CAP` | Refund amount (reviewer-edited if any) missing, ≤ 0, or > the total of the refunded items (`item_ids`, or the whole order). `PolicyProposal` validation also rejects a refund with no positive amount, so the model is re-asked first | **blocked** |
+| `G-AMOUNT-CAP` | Refund amount (reviewer-edited if any) missing, ≤ 0, or > the refundable amount: the refunded items' total (`item_ids`, or the whole order), limited by what the order has left after earlier refunds. `PolicyProposal` validation also rejects a refund with no positive amount, so the model is re-asked first | **blocked** |
 | `G-THRESHOLD` | Refund amount > `auto_refund_limit` (config, default `$50`; inclusive limit) | **needs_approval** |
+| `G-PRIOR-REFUND` | The order already has a refund in the ledger (e.g. a second ticket about the same order) | **needs_approval** |
 | `G-WINDOW` | Model eligibility ≠ `eligible`, **or code finds** a refunded item outside its category's return window (days since delivery vs. the category clause, else the general clause), or the order is undelivered / the window can't be verified | **needs_approval** |
 | `G-NON-RETURNABLE` | A refunded item's category is marked non-returnable (e.g. gift cards) | **needs_approval** |
 | `G-RISK-FLAG` | Customer account has a high-risk flag (or the customer record is missing) | **needs_approval** |
@@ -511,12 +512,14 @@ sequenceDiagram
 
 ### 9.3 Idempotent refunds
 
-The refund must execute **at most once**, even if `approve` is sent twice or the process crashes mid-resume.
+The refund must execute **at most once**, even if `approve` is sent twice, two processes race to approve, or the process crashes mid-resume. This is enforced by the database, not by control flow:
 
-- `idempotency_key = sha256(ticket_id + order_id + amount)`
-- The refund ledger has a `UNIQUE` constraint on `idempotency_key`.
-- `issue_refund` does an insert-or-return-existing in one transaction; a repeated call returns the original ledger entry instead of creating a new one.
-- Eval and tests explicitly replay resumes to verify exactly-once behavior.
+- `idempotency_key = sha256(ticket_id | order_id | amount)`; the ledger has `UNIQUE(idempotency_key)` **and** a unique index on `ticket_id` (at most one refund per ticket).
+- `execute_refund` does `INSERT ... ON CONFLICT DO NOTHING`, then reads the ticket's refund back: a repeated call returns the original entry. A different key for the same ticket raises `RefundConflictError`.
+- The executor checks authorization itself (an approving review, or guardrail `auto_ok`), rather than trusting the graph's routing.
+- **Across tickets:** orders carry `refunded_total` from the ledger, so a second ticket about an already-refunded order triggers `G-PRIOR-REFUND` and its amount is capped by what is left (`G-AMOUNT-CAP`).
+- **Crash recovery:** `triage retry <ticket>` re-runs a ticket that stopped on an error from its last checkpoint. Completed steps are not repeated; if the crash came after the ledger write but before the refund step was checkpointed, the step re-runs and the idempotent insert returns the existing entry.
+- Tests replay all of these: repeated execution, crash before and after the refund step's checkpoint, double approval, two processes racing, and a second ticket on the same order.
 
 ---
 
@@ -662,6 +665,7 @@ triage approve TKT-0009 --amount 75.00 --note "Partial refund: one earcup"
 triage reject  TKT-0007 --override store_credit --note "Offer store credit instead"
 triage decision TKT-0007                  # FinalDecision as JSON
 triage audit    TKT-0007                  # node-by-node event log, incl. LLM calls and pauses
+triage retry    TKT-0007                  # re-run a ticket that stopped on an error
 ```
 
 ### 13.2 HTTP API (minimal)
