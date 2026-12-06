@@ -1,4 +1,4 @@
-"""Application service: the one entry point the CLI (and later the API) uses (spec §13).
+"""Application service: the one entry point the CLI and the HTTP API use (spec §13).
 
 Wraps the compiled graph with a checkpointer and the `tickets` table:
 
@@ -6,8 +6,8 @@ Wraps the compiled graph with a checkpointer and the `tickets` table:
   approval request. Each runs the graph until it finishes or pauses again.
 - Reviewer input is validated *before* resuming, so a bad amount is reported immediately and the
   ticket stays paused (the approval node re-checks it anyway).
-- Read-only operations (`view`, `pending`, `audit`) need no LLM: `TriageService.open(...,
-  need_llm=False)` uses placeholder clients that refuse to be called.
+- Read-only operations (`view`, `pending`, `audit`, customers, orders, ticket lists) need no LLM:
+  `TriageService.open(..., need_llm=False)` uses placeholder clients that refuse to be called.
 """
 
 from __future__ import annotations
@@ -15,25 +15,68 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from triage import audit, graph
+from triage import audit, graph, tools
 from triage.checkpoint import sqlite_checkpointer
 from triage.db import seeded_connection
 from triage.llm import Capabilities, GenerationParams, LLMError, LLMResponse, Message, ToolSpec
-from triage.state import Action, Review, ReviewDecision, TicketState, TicketStatus
+from triage.state import (
+    Action,
+    CustomerInfo,
+    OrderInfo,
+    Resolution,
+    Review,
+    ReviewDecision,
+    TicketState,
+    TicketStatus,
+)
 
 DEFAULT_DB_PATH = Path("triage.db")
 
 
 class TicketError(Exception):
     """A request that can't be applied to the ticket in its current state."""
+
+
+class NotFoundError(TicketError):
+    """The customer, order, or ticket does not exist (or is not visible to this customer)."""
+
+
+class ItemReturnInfo(BaseModel):
+    """Return eligibility of one order item, as a customer-facing UI would show it."""
+
+    item_id: str
+    returnable: bool = Field(description="False for non-returnable categories (e.g. gift cards)")
+    return_window_days: int | None
+    return_by: date | None = Field(description="Last day to return; None if not delivered yet")
+    within_window: bool
+
+
+class OrderSummary(BaseModel):
+    """An order plus per-item return information."""
+
+    order: OrderInfo
+    items: list[ItemReturnInfo]
+
+
+class TicketRow(BaseModel):
+    """One line of a ticket list."""
+
+    ticket_id: str
+    customer_id: str
+    order_id: str | None
+    status: TicketStatus
+    waiting_for: str | None = Field(description="'customer', 'reviewer', or None")
+    resolution: Resolution | None
+    message: str
+    created_at: datetime | None
 
 
 class _NoLLM:
@@ -100,15 +143,18 @@ class TriageService:
         *,
         submitted_on: date | None = None,
         ticket_id: str | None = None,
+        order_id: str | None = None,
     ) -> TicketView:
-        """Create a ticket and run it until it finishes or pauses."""
+        """Create a ticket and run it until it finishes or pauses.
+
+        `order_id` is the order the customer picked in a UI; it must be one of their orders. It is
+        used when the message itself names no order.
+        """
         if not message.strip():
             raise TicketError("The ticket message is empty")
-        exists = self.conn.execute(
-            "SELECT 1 FROM customers WHERE customer_id = ?", (customer_id,)
-        ).fetchone()
-        if exists is None:
-            raise TicketError(f"Unknown customer {customer_id!r}")
+        self.customer(customer_id)  # raises NotFoundError
+        if order_id is not None:
+            self._customer_order(customer_id, order_id)  # raises NotFoundError
         ticket_id = ticket_id or self._next_ticket_id()
         if self._row(ticket_id) is not None:
             raise TicketError(f"Ticket {ticket_id} already exists")
@@ -116,11 +162,13 @@ class TriageService:
             ticket_id=ticket_id,
             customer_id=customer_id,
             customer_message=message,
+            selected_order_id=order_id,
             submitted_on=submitted_on or date.today(),
         )
         self.conn.execute(
-            "INSERT INTO tickets (ticket_id, customer_id, message, status) VALUES (?, ?, ?, ?)",
-            (ticket_id, customer_id, message, state.status.value),
+            "INSERT INTO tickets (ticket_id, customer_id, message, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (ticket_id, customer_id, message, state.status.value, datetime.now(UTC).isoformat()),
         )
         self.conn.commit()
         return self._sync(graph.run_ticket(self.graph, state))
@@ -180,7 +228,7 @@ class TriageService:
     def view(self, ticket_id: str) -> TicketView:
         """Return a ticket's current state and pending request."""
         if self._row(ticket_id) is None:
-            raise TicketError(f"Unknown ticket {ticket_id!r}")
+            raise NotFoundError(f"Unknown ticket {ticket_id!r}")
         return TicketView(
             state=graph.current_state(self.graph, ticket_id),
             pending=graph.pending_request(self.graph, ticket_id),
@@ -198,10 +246,97 @@ class TriageService:
     def audit(self, ticket_id: str) -> list[audit.AuditEvent]:
         """Return the ticket's audit events in order."""
         if self._row(ticket_id) is None:
-            raise TicketError(f"Unknown ticket {ticket_id!r}")
+            raise NotFoundError(f"Unknown ticket {ticket_id!r}")
         return audit.events_for(self.conn, ticket_id)
 
+    def customer(self, customer_id: str) -> CustomerInfo:
+        """Return a customer's profile (refund count over the configured lookback)."""
+        lookback = self.deps.workflow.guardrails.repeat_refund_lookback_days
+        info = tools.get_customer(
+            self.conn, customer_id, as_of=date.today(), lookback_days=lookback
+        )
+        if info is None:
+            raise NotFoundError(f"Unknown customer {customer_id!r}")
+        return info
+
+    def orders(self, customer_id: str, *, as_of: date | None = None) -> list[OrderSummary]:
+        """Return the customer's orders, newest first, with per-item return information."""
+        self.customer(customer_id)
+        rows = self.conn.execute(
+            "SELECT order_id FROM orders WHERE customer_id = ? ORDER BY ordered_at DESC, order_id",
+            (customer_id,),
+        ).fetchall()
+        return [self.order(customer_id, row[0], as_of=as_of) for row in rows]
+
+    def order(self, customer_id: str, order_id: str, *, as_of: date | None = None) -> OrderSummary:
+        """Return one of the customer's orders with per-item return information."""
+        order = self._customer_order(customer_id, order_id)
+        as_of = as_of or date.today()
+        policy = tools.get_return_policy(self.conn, order.categories)
+        items = []
+        for item in order.items:
+            window = policy.return_window_days(item.category)
+            return_by = (
+                order.delivered_at + timedelta(days=window)
+                if order.delivered_at is not None and window is not None
+                else None
+            )
+            returnable = policy.is_returnable(item.category)
+            items.append(
+                ItemReturnInfo(
+                    item_id=item.item_id,
+                    returnable=returnable,
+                    return_window_days=window,
+                    return_by=return_by,
+                    within_window=returnable and return_by is not None and as_of <= return_by,
+                )
+            )
+        return OrderSummary(order=order, items=items)
+
+    def tickets(
+        self, *, customer_id: str | None = None, status: TicketStatus | None = None
+    ) -> list[TicketRow]:
+        """Return tickets, newest first, optionally filtered by customer and status."""
+        query = "SELECT * FROM tickets WHERE 1 = 1"
+        params: list[Any] = []
+        if customer_id is not None:
+            query += " AND customer_id = ?"
+            params.append(customer_id)
+        if status is not None:
+            query += " AND status = ?"
+            params.append(status.value)
+        rows = self.conn.execute(query + " ORDER BY created_at DESC, ticket_id DESC", params)
+        waiting = {
+            TicketStatus.AWAITING_CUSTOMER.value: "customer",
+            TicketStatus.AWAITING_APPROVAL.value: "reviewer",
+        }
+        result = []
+        for row in rows.fetchall():
+            decision = json.loads(row["final_decision"]) if row["final_decision"] else None
+            result.append(
+                TicketRow(
+                    ticket_id=row["ticket_id"],
+                    customer_id=row["customer_id"],
+                    order_id=row["order_id"],
+                    status=TicketStatus(row["status"]),
+                    waiting_for=waiting.get(row["status"]),
+                    resolution=decision["resolution"] if decision else None,
+                    message=row["message"],
+                    created_at=datetime.fromisoformat(row["created_at"])
+                    if row["created_at"]
+                    else None,
+                )
+            )
+        return result
+
     # ------------------------------------------------------------------ internals
+
+    def _customer_order(self, customer_id: str, order_id: str) -> OrderInfo:
+        """Return the order if it belongs to the customer; otherwise raise `NotFoundError`."""
+        order = tools.get_order(self.conn, order_id)
+        if order is None or order.customer_id != customer_id:
+            raise NotFoundError(f"No order {order_id!r} for customer {customer_id!r}")
+        return order
 
     def _review(self, **fields: Any) -> Review:
         """Build a `Review`, turning validation errors into `TicketError`."""

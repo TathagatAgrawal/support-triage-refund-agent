@@ -668,15 +668,56 @@ triage audit    TKT-0007                  # node-by-node event log, incl. LLM ca
 triage retry    TKT-0007                  # re-run a ticket that stopped on an error
 ```
 
-### 13.2 HTTP API (minimal)
+### 13.2 HTTP API
+
+FastAPI over the same `TriageService` (`src/triage/api/`), started with `uv run triage serve [--date 2026-12-01]`; interactive docs at `/docs`. Response schemas (`api/schemas.py`) are a stable contract for a UI, separate from the internal state models. Customer-facing shapes never expose internal signals (risk flags, refund counts, guardrail rules, model rationale).
+
+**Customer portal**
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/tickets` | Submit a ticket; returns `ticket_id` and current status |
-| `GET` | `/tickets/{id}` | Current state, proposal, guardrail decision, final decision |
-| `POST` | `/tickets/{id}/reply` | Body `{reply}` — customer answers an order-ID request; resumes the workflow |
-| `GET` | `/reviews/pending` | Tickets awaiting approval |
-| `POST` | `/reviews/{id}` | Body `{decision, approved_amount?, override_action?, reviewer, note}` — resumes the workflow |
+| `GET` | `/customers` | Customers to act as (demo: no auth) |
+| `GET` | `/customers/{cid}` | Profile (name, member since) |
+| `GET` | `/customers/{cid}/orders` | Orders, newest first, with item IDs, prices, and per-item `return_by` / `within_window` / `returnable` |
+| `GET` | `/customers/{cid}/orders/{oid}` | One order (404 if it isn't the customer's) |
+| `GET` | `/customers/{cid}/tickets` | The customer's tickets |
+| `GET` | `/customers/{cid}/tickets/{tid}` | Customer view: status, `question` to answer (if any), `outcome`, and a `timeline` of milestones |
+| `POST` | `/tickets` | `{customer_id, message, order_id?}`: submit; `order_id` is the order picked in the UI (used when the text names none) |
+| `POST` | `/tickets/{tid}/reply` | `{reply}`: answer an order-ID question |
+
+**Reviewer console**
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/reviews/pending` | Approval queue |
+| `POST` | `/reviews/{tid}` | `{decision, reviewer, approved_amount?, override_action?, note}` |
+| `GET` | `/tickets?status=&customer_id=` | All tickets, filterable |
+| `GET` | `/tickets/{tid}` | Full detail: intent, risk signals, proposal + rationale, triggered rules, customer risk, typed `pending` request (with `max_refund` for amount edits), refund, resolution |
+| `GET` | `/tickets/{tid}/audit` | Node-by-node audit log incl. LLM calls |
+| `POST` | `/tickets/{tid}/retry` | Re-run a ticket that stopped on an error |
+
+**Shared:** `GET /health`, `GET /meta` (business date, auto-refund limit, enums for forms, whether ticket processing is available).
+
+Errors: `404` unknown or not-yours, `409` not valid in the ticket's current state (e.g. amount above the refundable total, answering a ticket that isn't waiting), `422` malformed body, `503` no LLM configured (browsing still works). CORS origins come from `TRIAGE_CORS_ORIGINS`. Requests are serialized with a lock (one SQLite connection per service), which is fine for a demo.
+
+### 13.3 UI (planned, not built)
+
+A simple, task-oriented web UI on top of the API — **not a chatbot**. Customers act on their orders through forms; reviewers work a queue. Planned screens:
+
+**Customer portal** (pick a customer to act as)
+
+1. **Your orders:** cards per order with order ID, status, dates, and items; each item shows "Return by Dec 20" or "Return window closed" / "Not returnable", so customers know their options before asking.
+2. **Get help with an order:** from an order card, a short form (what's wrong, optional item) pre-filled with the order, so nobody has to type an order ID. A general "Contact support" form exists for questions without an order.
+3. **Your requests:** list of tickets with status chips (Waiting for you / In review / Resolved).
+4. **Request detail:** a timeline (Received → In review → Refund issued → Resolved); if the ticket needs the customer, a single highlighted question with an order picker (or a text box) to answer it; the outcome in plain words (e.g. "Refund of $75.00 issued").
+
+**Reviewer console**
+
+1. **Queue:** pending approvals with customer, order, proposed action and amount, and rule chips (e.g. `G-THRESHOLD`, `G-RISK-SIGNAL`).
+2. **Decision view:** ticket text and replies, order and items with return-by dates, customer risk (high-risk flag, recent refunds), the agent's proposal and rationale, triggered rules explained in plain words; actions: Approve, Approve with amount (bounded by `max_refund`), Reject with an override; validation errors shown inline.
+3. **Audit:** expandable timeline of nodes and LLM calls for transparency.
+
+Everything these screens need is already exposed by the API above; the UI adds no business logic.
 
 ---
 
@@ -776,6 +817,7 @@ support-triage-refund-agent/
 │   ├── state.py                 # TicketState + schemas
 │   ├── graph.py                 # LangGraph wiring
 │   ├── service.py               # TriageService: submit / reply / approve / reject / views
+│   ├── api/                     # FastAPI app (app.py) + API schemas (schemas.py)
 │   ├── checkpoint.py            # SQLite checkpointer with an allow-list of state types
 │   ├── workflow_config.py       # typed loader for config/workflow.yaml
 │   ├── evals/                   # dataset, runner, scorers, report, triage-eval CLI
@@ -798,8 +840,7 @@ support-triage-refund-agent/
 │   ├── finalizer.py             # FinalDecision assembly
 │   ├── tools.py                 # tool definitions over SQLite
 │   ├── audit.py
-│   ├── cli.py
-│   └── api.py
+│   └── cli.py                   # triage CLI (incl. `triage serve`)
 ├── evals/
 │   ├── README.md                # how to run and read evals
 │   ├── tickets.jsonl            # 51 labeled tickets

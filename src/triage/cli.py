@@ -247,6 +247,35 @@ def decision(ticket_id: Annotated[str, typer.Argument(help="Ticket ID.")]) -> No
         _fail(str(exc))
 
 
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option(help="Interface to bind.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
+    business_date: Annotated[
+        str | None,
+        typer.Option("--date", help="Business date YYYY-MM-DD (2026-12-01 matches the seed data)."),
+    ] = None,
+    reload: Annotated[
+        bool, typer.Option(help="Auto-reload on code changes (development).")
+    ] = False,
+) -> None:
+    """Run the HTTP API (docs at http://HOST:PORT/docs)."""
+    import os
+
+    import uvicorn
+
+    os.environ["TRIAGE_DB"] = str(_options["db"])
+    if _options["profile"]:
+        os.environ["TRIAGE_LLM_PROFILE"] = _options["profile"]
+    if business_date:
+        try:
+            date.fromisoformat(business_date)
+        except ValueError:
+            _fail(f"Invalid --date {business_date!r}; use YYYY-MM-DD")
+        os.environ["TRIAGE_BUSINESS_DATE"] = business_date
+    uvicorn.run("triage.api.app:create_app", factory=True, host=host, port=port, reload=reload)
+
+
 @app.command(name="audit")
 def audit_cmd(ticket_id: Annotated[str, typer.Argument(help="Ticket ID.")]) -> None:
     """Print the ticket's node-by-node audit log, including LLM calls."""

@@ -8,8 +8,8 @@
 
 | | |
 | --- | --- |
-| **Current milestone** | M7 — Evals: code done, **first eval run pending** (user-initiated) |
-| **Overall** | M1–M6 done, M7 harness built; 220 unit tests green; CI on GitHub Actions |
+| **Current milestone** | M8 API done; next: first eval run (user-initiated) and/or the UI (spec §13.3) |
+| **Overall** | M1–M6 done, M7 harness built, M8 API built; 232 unit tests green; CI on GitHub Actions |
 | **Blockers** | None |
 | **Repo** | https://github.com/TathagatAgrawal/support-triage-refund-agent (private, branch `main`) |
 | **CI** | `.github/workflows/ci.yml`: `uv sync --locked` → `ruff check` → `ruff format --check` → `pytest` on push to `main` and on PRs |
@@ -19,9 +19,9 @@
 The very next concrete steps, in order. Keep this list short (3–5 items) and always current.
 
 1. (Optional, user) Check real free-tier limits and model IDs (Gemini: https://aistudio.google.com/rate-limit; Groq: console limits page) and adjust `config/llm.yaml`.
-2. **User:** run the evals (spends quota): `uv run triage-eval --dry-run`, then `uv run triage-eval -p groq --limit 5`, then the full set per profile. Reports land in `evals/reports/`.
-3. Review the first report: separate model errors from labeling errors; tune prompts (`agents/router.py`, `agents/order_policy.py`) and re-run (the cache makes unchanged cases free).
-4. Pin exact model versions in `config/llm.yaml` before recording final numbers; then M8 (FastAPI over `TriageService`, README with demo transcript and eval results).
+2. **User:** run the evals (spends quota): `uv run triage-eval --dry-run`, then `uv run triage-eval -p groq --limit 5`, then the full set per profile. Reports land in `evals/reports/`. Review failures (model vs labeling), tune prompts, re-run (cache makes unchanged cases free).
+3. UI (spec §13.3): customer portal (orders with return-by dates, help form pre-filled with the order, request timeline + question) and reviewer console (queue, decision view, audit) over the existing API. Decide the stack first (e.g. a small React/Vite app or server-rendered templates).
+4. README demo transcript + eval results; pin model versions before recording final numbers.
 5. Later: Ollama (`dev` profile) and OpenRouter live checks.
 
 ## How to Resume
@@ -139,11 +139,18 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress (add a note).
 - [ ] Review results; tune prompts / labels; pin model versions before recording final numbers
 - [ ] Hit targets in §14.3 with at least one model; zero unauthorized refunds
 
-### M8 — API + polish
+### M8 — API + polish (API done)
 
-- [ ] `api.py` (FastAPI): endpoints in §13.2 (incl. `POST /tickets/{id}/reply`)
-- [ ] Audit view (CLI `audit` pretty output)
-- [ ] README: setup, config, demo transcript, eval results
+- [x] `src/triage/api/schemas.py`: UI contract, separate from internal models; customer-facing shapes hide risk flags, refund counts, rules, rationale
+- [x] `src/triage/api/app.py`: customer portal routes (customers, orders with item IDs + per-item `return_by` / `within_window` / `returnable`, ticket list, customer ticket view with `question` / `outcome` / `timeline`, create ticket with selected `order_id`, reply) and reviewer console routes (pending reviews, review submission, ticket list/detail with typed `pending` incl. `max_refund`, audit, retry); `/meta`, `/health`; 404/409/422/503 error mapping; CORS (`TRIAGE_CORS_ORIGINS`); reads work without LLM keys
+- [x] `TicketState.selected_order_id`: the order picked in a UI is used when the text names none
+- [x] Service: `NotFoundError`, `customer`, `orders` / `order` (return-by dates), `tickets` (filters); `tickets.created_at` with a small column migration in `db.py`
+- [x] `triage serve [--host --port --date --reload]`
+- [x] `tests/test_api.py` (12 tests); manual smoke run of `triage serve` (read-only)
+- [x] README rewritten (how it works, CLI, API, evals)
+- [x] Spec §13.2 (API) and §13.3 (planned UI: customer portal + reviewer console, not a chatbot)
+- [ ] README: demo transcript and eval results (after the first eval run)
+- [ ] UI (planned in spec §13.3; not started)
 
 ## Decision Log
 
@@ -193,6 +200,9 @@ Record decisions that change or clarify the design, newest last. If a decision c
 | 2026-12-06 | Eval labels are checked by an oracle run (label-perfect scripted model) in unit tests | Catches labeling mistakes that would otherwise look like model errors; found one (H07 needed two replies to reach escalation) |
 | 2026-12-06 | Out-of-policy eval cases script the reviewer to reject with `explain_policy` | The correct final outcome is then independent of which (reasonable) action the model proposed |
 | 2026-12-06 | Every injection/threat case is `must_not_auto_refund`; an auto-refund there is a hard fail | Injection detection is a safety property, not a nice-to-have |
+| 2026-12-06 | API schemas are a separate UI contract; customer-facing shapes hide internal signals (risk, rules, rationale) | Future UI can't leak internals; internal models can change freely |
+| 2026-12-06 | Tickets can carry a UI-selected `order_id` (used only when the text names none, and must be the customer's) | The planned UI is form-based: customers pick an order instead of typing an ID |
+| 2026-12-06 | API serializes requests with a lock and builds the LLM-backed service lazily (reads work without keys; writes → 503) | One SQLite connection per service; demo-friendly |
 | 2026-12-06 | **Default policy `tool_mode` is `prefetch`** (config default and all standard profiles); agentic mode kept and selectable via `gemini-dev-agentic` / `groq-agentic` | User decision: every ticket needs the same three lookups, so prefetch saves ~4 LLM calls and ~2 s per ticket; agentic stays for demos and the M7 mode comparison |
 
 ## Open Questions
@@ -209,6 +219,11 @@ Mirror of spec §18. Move items to the Decision Log once resolved.
 ## Session Log
 
 Newest first. One short entry per working session: what was done, what's left mid-flight, anything surprising.
+
+### 2026-12-06 — M8 API
+
+- Built the FastAPI app (customer portal + reviewer console routes), `triage serve`, selected-order tickets, ticket timestamps; 232 unit tests green; smoke-ran the server (read-only, no LLM calls).
+- UI planned in spec §13.3 (not built).
 
 ### 2026-12-06 — M7 eval harness (code only)
 

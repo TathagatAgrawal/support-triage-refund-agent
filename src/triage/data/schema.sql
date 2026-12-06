@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS tickets (
     order_id       TEXT REFERENCES orders(order_id),
     message        TEXT NOT NULL,
     status         TEXT NOT NULL,
-    final_decision TEXT                  -- JSON
+    final_decision TEXT,                 -- JSON
+    created_at     TEXT                  -- ISO datetime
 );
 
 CREATE TABLE IF NOT EXISTS refunds (

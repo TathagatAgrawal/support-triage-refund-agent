@@ -130,6 +130,10 @@ def _router_node(deps: Deps, llm: RecordingClient) -> NodeFn:
                 max_retries=deps.max_output_retries,
             )
             result, summary = outcome.value, {"outcome": "valid", "attempts": outcome.attempts}
+            if result.order_id is None and state.selected_order_id:
+                # The customer picked the order in a UI and didn't repeat its ID in the text.
+                result = result.model_copy(update={"order_id": state.selected_order_id})
+                summary["order_id_from"] = "selected"
         except LLMOutputError as exc:
             result, summary = None, {"outcome": "invalid", "error": str(exc)}
         trace = llm.drain()

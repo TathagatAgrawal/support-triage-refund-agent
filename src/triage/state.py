@@ -368,6 +368,9 @@ class TicketState(BaseModel):
     ticket_id: str
     customer_id: str
     customer_message: str
+    selected_order_id: str | None = Field(
+        default=None, description="Order the customer picked in a UI; used if the text names none"
+    )
     submitted_on: date = Field(
         description="Business date of submission; return windows are computed from it"
     )
